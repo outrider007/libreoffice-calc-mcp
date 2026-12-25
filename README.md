@@ -66,7 +66,8 @@ Any other MCP client: a stdio server, command `/home/YOU/.local/share/calc-mcp/v
 | `calc_destructive` | delete a sheet, delete or overwrite more than 500 filled cells, save over the original |
 | `calc_reveal` | the real values of private cells; you are asked every time |
 
-What works from each menu, and what does not: [docs/coverage.md](docs/coverage.md).
+What works from each menu, and what does not: [docs/coverage.md](docs/coverage.md). You can also look through the tools in the
+[listing on Glama](https://glama.ai/mcp/servers/outrider007/libreoffice-calc-mcp); they need your own LibreOffice, so they cannot be tried online.
 
 In your Claude app you can safely always allow the tools that only read: `calc_status`, `calc_read`, `calc_find`, `calc_snapshot`,
 `calc_goal_seek`, `calc_changes`, `calc_history`. Keep the question for `calc_destructive`, `calc_restore` and `calc_reveal`.

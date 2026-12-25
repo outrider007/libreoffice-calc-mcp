@@ -45,7 +45,7 @@ historie nikdy nečíst). Změněné soubory nastavení zálohuje vedle původn�
 
 **Nová verze:** `git pull && /usr/bin/python3 scripts/install.py --only venv`, pak Clauda restartuj.
 
-Seznam nástrojů je v [anglickém README](README.md#tools).
+Seznam nástrojů je v [anglickém README](README.md#tools) a na [Glamě](https://glama.ai/mcp/servers/outrider007/libreoffice-calc-mcp).
 
 ## Nastavení
 
