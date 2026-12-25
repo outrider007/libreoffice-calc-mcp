@@ -27,7 +27,13 @@ LibreOffice Calc MCP runs with the rights of your account, outside any sandbox. 
   and imports are out of reach. It does not work at all in a workbook with privacy rules.
 - Formulas that read the web, other programs or other files are refused without an explicit parameter; workbooks under a
   privacy rule and the history can never be read that way.
-- Files are opened and stored only in the folders from the settings; existing files are never overwritten by `calc_file`.
+- Files are opened and stored without a question only in your folders from the settings and in those you allowed for good in the window
+  (`~/.config/calc-mcp/allowed-folders.txt`). Anywhere else you are asked, and the window shows the real place, with links followed. The box
+  for your home folder, `/` or `/mnt` never counts for their subfolders. Claude cannot reach the settings or the history through these tools.
+- `calc_file` never overwrites an existing file, and saves only `.ods`, `.xlsx`, `.pdf` and `.csv`. Saving over the file of an open workbook is
+  `calc_destructive`.
+- **System folders need your password, and only the system sees it.** LibreOffice Calc MCP starts `pkexec` with one fixed command, `cp`, which
+  refuses to replace a file. You are asked every time. When the password window opens and you have not just allowed such a file, close it.
 - Text in cells is data. The server says so to Claude, but a language model can be fooled: keep the question for the
   destructive tools.
 

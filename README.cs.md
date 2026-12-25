@@ -31,7 +31,7 @@ Co chybí, řekne instalátor sám. LibreOffice musí být z balíčků systému
 `~/.config/calc-mcp/config.toml`, nepovinné. Upravuješ ho jen ty.
 
 ```toml
-slozky = ["~/Dokumenty"]                    # kde smí calc_file otevírat a ukládat
+slozky = ["~/Dokumenty"]                    # tady otevírá a ukládá bez ptaní, jinde se zeptá
 makra = false                               # true: Claude smí psát makra a spouštět je, každé spuštění potvrdíš
 # makra_bez_dotazu = true                   # spustit bez dotazu, hlídají už jen oprávnění v aplikaci Claude
 
@@ -50,6 +50,16 @@ ukazují jako `•••`. Buď skryj i ceny nebo kusy, nebo přidej `povolit_za
 psát, ale účet si z nich může dopočítat.
 
 Ve sdíleném nastavení klienta klidně povol natrvalo čtení. Dotaz si nech u `calc_destructive`, `calc_restore` a `calc_reveal`.
+
+### Ukládání kamkoli
+
+- **Tvoje složky** (`slozky`, bez nastavení Dokumenty): bez ptaní.
+- **Jiná složka**, kam tvůj účet smí: zeptá se okno. Když v něm zaškrtneš políčko, je složka od té chvíle volná pro otevírání i ukládání.
+  Seznam je v `~/.config/calc-mcp/allowed-folders.txt`, smazáním řádku povolení zrušíš.
+- **Systémová složka** (`/opt`, `/srv`): po okně se systém sám zeptá na heslo (potřebuje `pkexec`). Uloží se tam kopie, která patří tobě. Sešit
+  zůstane otevřený tam, kde byl, protože LibreOffice soubory v takové složce otevírá jen pro čtení.
+
+Existující soubor se takhle nikdy nepřepíše. Políčko umí `kdialog`, se `zenity` se okno ptá pokaždé.
 
 ## Když něco nejde
 
@@ -70,3 +80,11 @@ sudo /usr/bin/python3 -I scripts/lock_history.py --unlock      # zruší, třeba
 ```
 
 Do historie pak jde jen přidávat. Smazat ani přepsat ji nemůže Claude, server ani jiný program pod tvým účtem, jen root.
+
+## Odpovědnost
+
+AI tě může špatně pochopit nebo udělat chybu. Proto její kroky vrátí Ctrl+Z, starý obsah zůstává v historii, nic se neuloží, dokud neřekneš,
+a na rizikové věci se server ptá předem. I tak si po ní práci projdi a důležité sešity si zálohuj.
+
+Je to projekt zdarma, dělaný ve volném čase, pod [licencí MIT](LICENSE): dostáváš ho tak, jak je, bez záruky. Používáš ho na vlastní riziko a autor
+neodpovídá za škody ani ztracená data, ani za to, co s ním udělá AI agent. S The Document Foundation ani s Anthropicem projekt nesouvisí.

@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import json
 import logging
+import pathlib
+import tempfile
 from typing import Annotated, Any, Literal
 
 from mcp.server.mcpserver import Context, Image, MCPServer
@@ -10,7 +12,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 from pydantic import Field
 
-from . import __version__, cells, commands, config, confirm, files, lock, macros, objects, privacy, read, sheets, snapshot, status, steps, structure, write
+from . import __version__, cells, commands, config, confirm, files, lock, macros, objects, places, privacy, read, sheets, snapshot, status, steps, structure, write
 from . import format as looks
 from .bridge import Abandoned, Office, interruptible
 from .ctx import block
@@ -327,7 +329,7 @@ width, height (mm), title, subtitle, x_title, y_title, legend (none/right/left/t
 hold names), data_labels (none/value/percent/text), colors [#RRGGBB], lines_and_points. \
 pivot: range, at (empty place; default a new sheet), rows, columns, filters [headings], data [heading or {field, function: sum/count/average/max/min/median/...}], \
 totals; change with refresh: true. \
-image: path (allowed folders), at, width or height (mm), link (web address or file opened on click), alt, preview (store a small copy), \
+image: path (full; the user is asked about a new folder), at, width or height (mm), link (web address or file opened on click), alt, preview (store a small copy), \
 popup (true or width in mm: a thumbnail in the cell, the large picture appears while the mouse is over it; make the row about 15 mm high first). \
 note: at, text, visible. shape: type (text, rectangle, ellipse, line), at, width, height, text, color, line_color. \
 control: type (checkbox, listbox, spin), at, text, cell (linked cell), source (listbox entries), min, max."""
@@ -503,25 +505,51 @@ def calc_show(range: Where, workbook: Workbook = None) -> str:
 @mcp.tool(annotations=ToolAnnotations(read_only_hint=False, destructive_hint=False, open_world_hint=False), structured_output=False)
 def calc_file(
     action: Literal["new", "open", "save_as", "save_copy", "export"],
-    path: Annotated[str, Field(description="File in one of the allowed folders. save_as, save_copy: .ods or .xlsx; export: .pdf or .csv. Existing files are never overwritten.")] = "",
+    path: Annotated[str, Field(description="Full path of any folder the user names, or just a file name for their Documents. save_as, save_copy: .ods or .xlsx; export: .pdf or .csv. Existing files are never overwritten.")] = "",
     range: Annotated[str, Field(description="export: only this range or sheet.")] = "",
     workbook: Workbook = None,
 ) -> str:
-    """Open or create a workbook, save it under a new name, export PDF or CSV. Only when the user asks. Saving over the original is calc_destructive."""
-    def job(link):
-        if action == "new":
-            return files.new(link)
-        if not path:
-            raise CalcError("missing", name="path")
-        if action == "open":
-            return files.open_file(link, path)
+    """Open or create a workbook, save it under a new name, export PDF or CSV. Only when the user asks. Saving over the original is calc_destructive. \
+Outside the folders they allowed, a window asks the user; a system folder also needs their password and gets a copy, the workbook stays where it was."""
+    if action == "new":
+        return out(run(files.new, 60))
+    if not path:
+        raise ToolError(t("missing", name="path"))
+    opening = action == "open"
+
+    def prepare(link):
+        if opening:
+            p = places.find(path, files.OPEN)
+            if not files.already_open(link, p) and not p.is_file():
+                raise CalcError("no_file", path=str(p))
+            return p, None, places.known(p) or files.already_open(link, p), True
         doc = sheets.pick(link, workbook)
         shield = privacy.shield_for(doc, link)
+        if range:
+            locate(doc, range, shield)
+        p = files.check(doc, shield, path, action == "export")
+        return p, doc.RuntimeUID, places.known(p), places.writable(p)
+    p, uid, free, writable = run(prepare)
+    remembered = None if free and writable else may_use("calc_file", uid, p, "open" if opening else "save" if writable else "root")
+
+    def job(link, into=None):
+        if opening:
+            return files.open_file(link, p, p)
+        doc = sheets.pick(link, workbook)
+        if doc.RuntimeUID != uid:
+            raise CalcError("folder", path=places.shown(p))
+        shield = privacy.shield_for(doc, link)
         if action == "export":
-            return files.export(link, doc, shield, path, locate(doc, range, shield) if range else None)
+            return files.export(link, doc, shield, p, locate(doc, range, shield) if range else None, p, into)
         with lock.writer():
-            return files.save_as(link, doc, shield, path, action == "save_copy")
-    return out(run(job, 60))
+            return files.save_as(link, doc, shield, p, action == "save_copy", p, into)
+    if writable:
+        return out({**run(job, 60), **({"always_allowed": remembered} if remembered else {})})
+    with tempfile.TemporaryDirectory(prefix="calc-mcp-") as d:
+        result = run(lambda link: job(link, pathlib.Path(d)), 60)
+        mine = checked(lambda: places.as_administrator(pathlib.Path(d) / p.name, p))
+    notes = ([t("root_copy")] if action == "save_as" else []) + ([] if mine else [t("root_owner")])
+    return out({**result, **({"note": " ".join(notes)} if notes else {})})
 
 
 @mcp.tool(annotations=CHANGE, structured_output=False)
@@ -540,12 +568,22 @@ def calc_object(
             return named(link, doc, objects.listing(doc, shield))
         title = f"{t('act_' + action)} {t('obj_' + (kind or 'shape'))} {name or options.get('title') or options.get('at') or ''}".strip()[:120]
         with lock.writer():
-            result = change(link, doc, shield, "calc_object", title, lambda: objects.run(link, doc, shield, action, kind, name, options),
+            result = change(link, doc, shield, "calc_object", title, lambda: objects.run(link, doc, shield, action, kind, name, options, granted),
                             params={"action": action, "kind": kind, "name": name, "options": options})
         if spot := result.pop("area", None):
             rows = cells.look(doc, sheets.Area(spot.sheet, spot.c0, spot.r0, spot.c1, min(spot.r1, spot.r0 + 29)), shield.renew())
             result["after"] = cells.values(rows)
         return result
+    granted = None
+    if kind == "image" and action != "delete" and isinstance(options.get("path"), str) and options["path"]:
+        def prepare(link):
+            p = places.find(options["path"], objects.PICTURES)
+            if not p.is_file():
+                raise CalcError("no_file", path=str(p))
+            return p, sheets.pick(link, workbook).RuntimeUID, places.known(p)
+        granted, uid, free = run(prepare)
+        if not free:
+            may_use("calc_object", uid, granted, "image")
     return out(run(job, 60))
 
 
@@ -658,13 +696,33 @@ def checked(fn):
         raise ToolError(str(e)) from None
 
 
-def answered(tool: str, uid: str, label: str, reason: str, question: str | None, **more) -> bool:
+def may_use(tool: str, uid: str | None, p: pathlib.Path, what: Literal["open", "image", "save", "root"]) -> str | None:
+    """Ask the user about a file outside the free folders; raises unless they agree. Returns the folder they allowed for good.
+    A folder of the administrator is a question every time, and the password comes after it."""
+    question = t(f"folder_{what}", path=places.shown(p))
+    folder = p.parent
+    always = False
+
+    def ask():
+        nonlocal always
+        if what == "root":
+            return confirm.ask(question, None)
+        said = confirm.ask_folder(question, t("folder_scope_alone" if places.alone(folder) else "folder_scope", folder=places.shown(folder)))
+        always = said == "always"
+        return said
+    if not answered(tool, uid, f"{t('asked_folder')} {places.shown(p)}", "", question, ask):
+        raise ToolError(t("folder_denied", path=places.shown(p)))
+    return str(folder) if always and places.remember(folder) else None
+
+
+def answered(tool: str, uid: str | None, label: str, reason: str, question: str | None, ask=None, **more) -> bool:
     """Put the question to the user (None: the Claude app does, or they have turned it off) and keep the answer in the
-    history of the workbook, also when there was none. An answer that cannot be recorded does not allow anything."""
+    history of the workbook, also when there was none. An answer that cannot be recorded does not allow anything.
+    A question about a file (it comes with its own `ask`) does not start a history where there is none."""
     problem, answer = None, "asked_by_client" if confirm.by_client(tool) else "asking_is_off"
     if question is not None:
         try:
-            answer = "allowed" if confirm.ask(question, reason) else "denied"
+            answer = "allowed" if (ask() if ask else confirm.ask(question, reason)) else "denied"
         except CalcError as e:
             problem, answer = e, "no_answer" if e.key == "confirm_timeout" else "no_window"
 
@@ -672,10 +730,12 @@ def answered(tool: str, uid: str, label: str, reason: str, question: str | None,
         doc = next((d for d in sheets.open_docs(link) if d.RuntimeUID == uid), None)
         if doc is not None:
             with lock.writer():
-                track.start(link, doc).append(author="user", client=track.client, tool=tool, label=label, answer=answer,
-                                              reason=" ".join((reason or "").split())[:200], rules="", **more)
+                if j := track.lookup(link, doc) if ask else track.start(link, doc):
+                    j.append(author="user", client=track.client, tool=tool, label=label, answer=answer,
+                             reason=" ".join((reason or "").split())[:200], rules="", **more)
     try:
-        run(note)
+        if uid:
+            run(note)
     except ToolError:
         if answer not in ("denied", "no_answer", "no_window"):
             raise

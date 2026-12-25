@@ -97,6 +97,13 @@ def doc(link):
     return d
 
 
+@pytest.fixture(autouse=True)
+def no_real_password(monkeypatch):
+    """The window for the password would open on the user's own desktop."""
+    from calc_mcp import places
+    monkeypatch.setattr(places, "PKEXEC", "/usr/bin/false")
+
+
 @pytest.fixture
 def config():
     def put(text: str):

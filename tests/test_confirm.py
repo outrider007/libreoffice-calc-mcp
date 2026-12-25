@@ -49,6 +49,18 @@ def test_answers(ask, user):
     assert ask(user.keys, "<right>", "\n") == "True"
 
 
+FOLDER = CODE.replace('print(confirm.ask("Smí se to?\\n<b>x</b> & y", "zkouška"))', 'print(repr(confirm.ask_folder("Uložit?\\n/a/b & <i>c</i>.ods", "Platí pro /a/b")))')
+
+
+def test_box_that_allows_the_folder(ask, user, monkeypatch):
+    import test_confirm
+    assert "ask_folder" in FOLDER
+    monkeypatch.setattr(test_confirm, "CODE", FOLDER)
+    for keys, wanted in ((("\n",), ""), (("\x1b",), ""), (("<right>", "\n"), "once"), (("<right>", "\t", " ", "\t", "\t", "\n"), "always"),
+                         (("\t", "\t", " ", "\n"), "")):                  # ticked, but refused
+        assert ask(user.keys, *keys) == repr(wanted), keys
+
+
 def test_no_answer(ask):
     assert ask(seconds=3).startswith("confirm_timeout")
 

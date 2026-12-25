@@ -42,7 +42,7 @@ Any other MCP client: a stdio server, command `~/.local/share/calc-mcp/venv/bin/
 | `calc_macro` `calc_run_macro` | macros (Basic, Python); off until you allow them, and you confirm every run unless you turn that off |
 | `calc_changes` | what differs since the last look |
 | `calc_undo` `calc_history` `calc_restore` | take back Claude's step, permanent history, put old contents back |
-| `calc_file` `calc_show` | open, save as, export (allowed folders only); scroll to a range |
+| `calc_file` `calc_show` | open, save as, export (asks before a new folder); scroll to a range |
 | `calc_destructive` | delete a sheet, delete or overwrite more than 500 filled cells, save over the original |
 | `calc_reveal` | the real values of private cells; you are asked every time |
 
@@ -55,7 +55,7 @@ It is safe to always allow the reading tools. Keep the question for `calc_destru
 `~/.config/calc-mcp/config.toml`, optional. Only you edit it. Czech key names work too.
 
 ```toml
-folders = ["~/Documents"]                  # where calc_file may open and save
+folders = ["~/Documents"]                  # free to open and save; other folders ask you first
 
 macros = false                             # true: Claude may write macros, and run them when you confirm
 # macros_without_asking = true             # no question before a macro runs, only the permissions of your Claude app decide
@@ -69,6 +69,16 @@ cells = "Trades[Profit]"                    # the column under a heading: surviv
 base = "Account!B1"                         # 100 %; hidden automatically, with the cells it is computed from
 # allow_write = true                        # see SECURITY.md
 ```
+
+### Saving anywhere
+
+- **Your folders** (`folders`, or Documents when it is not set): no question.
+- **Any other folder** your account may write to: a window asks. Tick the box in it and that folder is free from then on, for opening and
+  saving. The list is in `~/.config/calc-mcp/allowed-folders.txt`; delete a line to take it back.
+- **A system folder** (`/opt`, `/srv`): after the window the system asks for your password itself (needs `pkexec`). It gets a copy that belongs to
+  you; the workbook stays open where it was, because LibreOffice opens files there read-only.
+
+Existing files are never replaced this way. The box needs `kdialog`; with `zenity` you are asked every time.
 
 ## Troubleshooting
 
@@ -89,3 +99,12 @@ Claude nor another program can delete or rewrite it. `--test` tries it first, `-
 
 `scripts/test.sh` runs everything against LibreOffice in a virtual screen with its own profile; your windows and settings
 are not touched. What we learned about LibreOffice the hard way is in [docs/libreoffice-notes.md](docs/libreoffice-notes.md).
+
+## Responsibility
+
+An AI can misunderstand you or make a mistake. That is why Ctrl+Z takes back its steps, old contents stay in the history, nothing is saved
+unless you say so, and the risky things ask first. Still, look over what it did, and keep your own backup of workbooks that matter.
+
+This is a free hobby project under the [MIT license](LICENSE): it comes as it is, without any warranty. You use it at your own risk, and the
+author is not liable for damage or lost data, including what an AI agent does with it. It is not affiliated with The Document Foundation or
+Anthropic.

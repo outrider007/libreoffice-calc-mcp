@@ -196,13 +196,16 @@ def test_open_only_once_and_save_original(doc, tools, folder, link):
                 x.CurrentController.Frame.ContainerWindow.setVisible(False)
 
 
-def test_folders_are_a_fence(doc, tools, folder, tmp_path):
-    from calc_mcp import config
+def test_folders_are_a_fence(doc, tools, folder, tmp_path, monkeypatch):
+    from calc_mcp import config, confirm
     (folder / "ven").symlink_to(tmp_path)
-    data = config.data_dir()
-    for p in ("/etc/x.ods", str(tmp_path / "x.ods"), str(folder / ".." / "x.ods"), str(folder / "ven" / "x.ods"),
-              str(data / "history" / "x.ods"), "~/x.ods"):
-        assert "mimo povolené" in tools.fail("calc_file", action="save_copy", path=p), p
+    data, asked = config.data_dir(), []
+    monkeypatch.setattr(confirm, "ask", lambda q, r: bool(asked.append(q)))
+    monkeypatch.setattr(confirm, "ask_folder", lambda q, scope: asked.append(q) or "")
+    for p in ("/etc/x.ods", str(tmp_path / "x.ods"), str(folder / ".." / "x.ods"), str(folder / "ven" / "x.ods"), "~/x.ods"):
+        assert "nepovolil" in tools.fail("calc_file", action="save_copy", path=p), p
+    assert len(asked) == 5 and all(str(tmp_path / "x.ods") in q for q in asked[1:4])      # the window shows the real place
+    assert "historií" in tools.fail("calc_file", action="save_copy", path=str(data / "history" / "x.ods")) and len(asked) == 5
     assert "druh souboru" in tools.fail("calc_file", action="save_copy", path="x.sh")
     assert "druh souboru" in tools.fail("calc_file", action="open", path="x.py")
 
@@ -210,7 +213,7 @@ def test_folders_are_a_fence(doc, tools, folder, tmp_path):
 def test_history_folder_stays_closed_even_if_allowed(doc, tools, config):
     from calc_mcp import config as cfg
     config(f'slozky = ["{cfg.data_dir().parent}"]\n')
-    assert "mimo povolené" in tools.fail("calc_file", action="save_copy", path=str(cfg.data_dir() / "history" / "x.ods"))
+    assert "historií" in tools.fail("calc_file", action="save_copy", path=str(cfg.data_dir() / "history" / "x.ods"))
 
 
 # ---------------------------------------------------------------- privacy again, through these tools

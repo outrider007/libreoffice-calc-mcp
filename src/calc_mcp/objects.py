@@ -7,7 +7,7 @@ import re
 import uno
 from com.sun.star.awt import Point, Rectangle, Size
 
-from . import files
+from . import places
 from .bridge import pv
 from .ctx import block
 from .errors import CalcError
@@ -332,10 +332,10 @@ def _pivot(doc, o: dict, name: str, shield, old=None) -> dict:
 # ---------------------------------------------------------------- pictures, shapes, controls, notes
 
 def _link(value: str) -> str:
-    """Web and mail links, or a file in an allowed folder. Opened only when the user clicks."""
+    """Web and mail links, or a file. It is not read here, it opens only when the user clicks."""
     if re.match(r"(https?://|mailto:|#)", value, re.I):
         return value
-    return files.allowed(value, LINKED).as_uri()
+    return places.find(value, LINKED).as_uri()
 
 
 @block
@@ -433,7 +433,7 @@ def _describe(shape, o: dict):
         shape.Description = str(o["alt"])
 
 
-def _image(link, doc, o: dict, name: str, shield, old=None) -> dict:
+def _image(link, doc, o: dict, name: str, shield, old=None, granted=None) -> dict:
     if old is None:
         if not o.get("path"):
             raise CalcError("missing", name="path")
@@ -448,7 +448,7 @@ def _image(link, doc, o: dict, name: str, shield, old=None) -> dict:
     else:
         shape = old[1]
     if o.get("path"):
-        path = files.allowed(o["path"], PICTURES)
+        path = places.allowed(o["path"], PICTURES, granted)
         if not path.is_file():
             raise CalcError("no_file", path=str(path))
         provider = link.create("com.sun.star.graphic.GraphicProvider")
@@ -608,8 +608,8 @@ def _note(doc, o: dict, shield, delete: bool = False) -> dict:
 
 # ---------------------------------------------------------------- one entry
 
-def run(link, doc, shield, action: str, kind: str, name: str, o: dict) -> dict:
-    """Runs inside undo_step in the office's main thread."""
+def run(link, doc, shield, action: str, kind: str, name: str, o: dict, granted=None) -> dict:
+    """Runs inside undo_step in the office's main thread. `granted`: a picture the user has just agreed to."""
     if kind not in OPTIONS:
         raise CalcError("bad_choice", name="kind", choices=", ".join(OPTIONS))
     if extra := set(o) - OPTIONS[kind]:
@@ -638,5 +638,5 @@ def run(link, doc, shield, action: str, kind: str, name: str, o: dict) -> dict:
     if kind == "pivot":
         return _pivot(doc, o, name, shield, old)
     if kind == "image":
-        return _image(link, doc, o, name, shield, old)
+        return _image(link, doc, o, name, shield, old, granted)
     return _shape(link, doc, o, name, shield, old) if kind == "shape" else _control(link, doc, o, name, shield, old)

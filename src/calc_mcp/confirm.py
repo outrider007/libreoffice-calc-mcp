@@ -11,6 +11,7 @@ import pathlib
 import re
 import shutil
 import subprocess
+import tempfile
 import time
 
 from . import config
@@ -52,14 +53,27 @@ def ask(question: str, reason: str | None) -> bool:
     text = question
     if reason:
         text += "\n\n" + t("reveal_reason", reason=" ".join(reason.split())[:200])
+    return bool(_window(text, t("allow")))
+
+
+def ask_folder(question: str, scope: str) -> str:
+    """"once", "always" or "" for no. With zenity there is no "always". `scope` says what the tick means."""
+    if not shutil.which("kdialog"):
+        return _window(question, t("allow"))
+    with tempfile.TemporaryDirectory(prefix="calc-mcp-") as d:
+        return _window(question + "\n\n" + scope, t("allow_short"), pathlib.Path(d) / "answer")
+
+
+def _window(text: str, allow: str, again: pathlib.Path | None = None) -> str:
+    """`again`: the window gets the box "Do not ask again" and kdialog notes there that it was ticked."""
     if shutil.which("kdialog"):
         # The window takes the keyboard, maybe in the middle of a word. Enter and the space bar press the first
         # button, so that one refuses: 0 = the first button, 1 = the second one, 2 = Esc or the window closed.
-        cmd = ["kdialog", "--title", "LibreOffice Calc MCP", "--yes-label", t("deny"), "--no-label", t("allow"),
-               "--warningyesno", html.escape(text).replace("\n", "<br>")]
+        cmd = ["kdialog", "--title", "LibreOffice Calc MCP", "--yes-label", t("deny"), "--no-label", allow,
+               *(("--dontagain", f"{again}:folder") if again else ()), "--warningyesno", html.escape(text).replace("\n", "<br>")]
         allowed, denied = 1, (0, 2)
     elif shutil.which("zenity"):
-        cmd = ["zenity", "--question", "--no-markup", "--title", "LibreOffice Calc MCP", "--ok-label", t("allow"),
+        cmd = ["zenity", "--question", "--no-markup", "--title", "LibreOffice Calc MCP", "--ok-label", allow,
                "--cancel-label", t("deny"), "--default-cancel", "--text", text]
         allowed, denied = 0, (1,)
     else:
@@ -82,7 +96,7 @@ def ask(question: str, reason: str | None) -> bool:
     # An answer sooner than anyone can read the question does not count either.
     if not BROKEN.search(said):
         if p.returncode in denied:
-            return False
+            return ""
         if p.returncode == allowed and time.monotonic() - start >= READING:
-            return True
+            return "always" if again and again.exists() and "folder=false" in again.read_text("utf-8", "replace").split() else "once"
     raise CalcError("confirm_window", why=said[-300:] or f"{cmd[0]}: {p.returncode}")

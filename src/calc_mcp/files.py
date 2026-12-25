@@ -1,4 +1,4 @@
-"""Opening, saving and exporting workbooks. Only inside the folders from the user's settings."""
+"""Opening, saving and exporting workbooks. Where, is decided in places.py."""
 from __future__ import annotations
 
 import collections
@@ -6,12 +6,11 @@ import csv
 import io
 import os
 import pathlib
-import subprocess
 import tempfile
 
 import uno
 
-from . import config, privacy
+from . import config, places, privacy
 from .bridge import pv
 from .errors import CalcError
 from .history import track, versions
@@ -21,36 +20,6 @@ from .sheets import doc_name, doc_path, is_editing, load, open_docs
 OPEN = {".ods", ".ots", ".fods", ".xlsx", ".xlsm", ".xls", ".csv", ".tsv"}
 SAVE = {".ods": "calc8", ".xlsx": "Calc MS Excel 2007 XML"}
 EXPORT = {".pdf": "calc_pdf_Export", ".csv": "Text - txt - csv (StarCalc)"}
-
-
-def folders(cfg: config.Config) -> list[pathlib.Path]:
-    """The allowed folders; without a setting the user's Documents folder."""
-    if cfg.folders:
-        return cfg.folder_paths()
-    try:
-        d = subprocess.run(["xdg-user-dir", "DOCUMENTS"], capture_output=True, text=True, timeout=5).stdout.strip()
-    except (OSError, subprocess.TimeoutExpired):
-        d = ""
-    p = pathlib.Path(d or "~/Documents").expanduser().resolve()
-    return [p] if p != pathlib.Path.home().resolve() else []
-
-
-def allowed(path: str, kinds) -> pathlib.Path:
-    """The full path, if it is in an allowed folder and of one of these kinds."""
-    cfg = config.load()
-    p = pathlib.Path(path).expanduser()
-    places = folders(cfg)
-    if not p.is_absolute():
-        if not places:
-            raise CalcError("folder", path=str(p), folders="—")
-        p = places[0] / p
-    p = p.resolve()                              # follows links, so a link cannot lead outside
-    own = [config.data_dir().resolve(), config.path().parent.resolve()]
-    if not any(p.is_relative_to(d) for d in places) or any(p.is_relative_to(d) for d in own):
-        raise CalcError("folder", path=str(p), folders=", ".join(map(str, places)))
-    if p.suffix.lower() not in kinds:
-        raise CalcError("file_kind", path=p.name, kinds=", ".join(sorted(kinds)))
-    return p
 
 
 def new(link) -> dict:
@@ -76,12 +45,15 @@ def _separator(start: bytes) -> str:
     return best
 
 
-def open_file(link, path: str) -> dict:
-    p = allowed(path, OPEN)
-    for d in open_docs(link):                    # opening twice would create a second, separate copy
-        q = doc_path(d)
-        if q and os.path.exists(q) and p.exists() and os.path.samefile(p, q):
-            return {"already_open": str(p)}
+def already_open(link, p: pathlib.Path) -> bool:
+    return any(q and os.path.exists(q) and p.exists() and os.path.samefile(p, q) for q in map(doc_path, open_docs(link)))
+
+
+def open_file(link, path, granted: pathlib.Path | None = None) -> dict:
+    p = places.find(str(path), OPEN)
+    if already_open(link, p):                    # opening twice would create a second, separate copy
+        return {"already_open": str(p)}
+    p = places.allowed(p, OPEN, granted)
     if not p.is_file():
         raise CalcError("no_file", path=str(p))
     args = [pv("MacroExecutionMode", 0), pv("UpdateDocMode", 0)]
@@ -89,10 +61,13 @@ def open_file(link, path: str) -> dict:
         with p.open("rb") as f:
             sep = _separator(f.read(65536))
         args += [pv("FilterName", EXPORT[".csv"]), pv("FilterOptions", f"{ord(sep)},34,76,1")]
+    locked = not os.access(p.parent, os.W_OK)    # no lock file there: the office would stop and ask about it
+    if locked:
+        args.append(pv("ReadOnly", True))
     d = load(link, p.as_uri(), *args)
     if d is None:
         raise CalcError("no_file", path=str(p))
-    return {"opened": doc_name(d), "path": str(p)}
+    return {"opened": doc_name(d), "path": str(p), **({"read_only": True} if locked else {})}
 
 
 def open_version(link, doc, journal, name: str) -> str:
@@ -122,13 +97,24 @@ def _refuse_private(doc, shield, p: pathlib.Path, same_rules: bool):
         raise CalcError("privacy_export", path=p.name)
 
 
-def save_as(link, doc, shield, path: str, copy: bool) -> dict:
-    p = allowed(path, SAVE)
-    _refuse_private(doc, shield, p, True)
-    if p.exists():
+def check(doc, shield, path, export: bool) -> pathlib.Path:
+    """Where a new file would go. Everything that would refuse it anyway comes before the user is asked."""
+    p = places.find(str(path), EXPORT if export else SAVE)
+    _refuse_private(doc, shield, p, not export)
+    if os.path.lexists(p):
         raise CalcError("file_exists", path=str(p))
-    if is_editing(doc):
+    if not export and is_editing(doc):
         raise CalcError("user_is_editing", cell="")
+    return p
+
+
+def save_as(link, doc, shield, path, copy: bool, granted: pathlib.Path | None = None, into: pathlib.Path | None = None) -> dict:
+    """`into`: only prepare the file in this private folder, the administrator will copy it to its place."""
+    p = places.allowed(check(doc, shield, path, False), SAVE, granted)
+    if into:
+        args = (pv("FilterName", SAVE[p.suffix.lower()]), pv("Overwrite", False))
+        link.main(lambda: doc.storeToURL((into / p.name).as_uri(), args))
+        return {"saved": str(p), **_warn(doc, p)}
     p.parent.mkdir(parents=True, exist_ok=True)
     args = (pv("FilterName", SAVE[p.suffix.lower()]), pv("Overwrite", False))
     link.main(lambda: doc.storeToURL(p.as_uri(), args) if copy else doc.storeAsURL(p.as_uri(), args))
@@ -138,10 +124,10 @@ def save_as(link, doc, shield, path: str, copy: bool) -> dict:
 
 
 def save(link, doc) -> dict:
-    """Over the original file."""
+    """Over the original file. The user has it open, so its folder is not a question."""
     if not doc.URL:
         raise CalcError("never_saved")
-    p = allowed(doc_path(doc) or "", set(SAVE) | {".csv", ".tsv", ".xls", ".fods"})
+    p = places.find(doc_path(doc) or "", set(SAVE) | {".csv", ".tsv", ".xls", ".fods"})
     if doc.isReadonly():
         raise CalcError("read_only", path=str(p))
     if is_editing(doc):
@@ -161,12 +147,10 @@ def _warn(doc, p: pathlib.Path) -> dict:
     return {"warning": t("other_format", kind=p.suffix[1:], more=" ".join(lost))}
 
 
-def export(link, doc, shield, path: str, area=None) -> dict:
-    p = allowed(path, EXPORT)
-    _refuse_private(doc, shield, p, False)
-    if p.exists():
-        raise CalcError("file_exists", path=str(p))
-    p.parent.mkdir(parents=True, exist_ok=True)
+def export(link, doc, shield, path, area=None, granted: pathlib.Path | None = None, into: pathlib.Path | None = None) -> dict:
+    p = places.allowed(check(doc, shield, path, True), EXPORT, granted)
+    if not into:
+        p.parent.mkdir(parents=True, exist_ok=True)
     kind = p.suffix.lower()
     if kind == ".pdf":
         from .sheets import get_range
@@ -185,7 +169,7 @@ def export(link, doc, shield, path: str, area=None) -> dict:
         data = made[0].read_bytes()
     if kind == ".csv" and area:
         data = _cut(data, area)
-    _create(p, data)
+    _create(into / p.name if into else p, data)
     return {"exported": str(p)}
 
 
