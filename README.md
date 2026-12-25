@@ -1,34 +1,54 @@
 # LibreOffice Calc MCP
 
-Lets Claude work in the LibreOffice Calc window **you have open right now**. You see every change at once, can type at the
-same time, and Ctrl+Z takes back a whole step of Claude's. [Česky](README.cs.md)
+An MCP server for **Linux** that lets Claude work in the LibreOffice Calc window **you have open right now** (`.ods`, `.xlsx`). You see every
+change at once, can type at the same time, and Ctrl+Z takes back a whole step of Claude's. [Česky](README.cs.md)
 
-- Knows what you have selected ("add this up") and repeats it in the chat.
-- Nothing is saved unless you say so. The file is never closed, reopened or edited on disk behind your back.
-- Permanent history of every workbook Claude has changed: who, when, what was there before. Any cell can be put back.
-- You decide what Claude must not see: hidden sheets and cells, or amounts shown only as a percentage of a base.
-- Local only: a pipe that only your account can open. No network port, no tool that runs programs or a shell. Macros are off
-  until you allow them.
+![Claude adds a column, totals and a chart to an open spreadsheet while the user types into another cell; a private cell stays hidden and Ctrl+Z takes back a change](docs/demo.gif)
 
-> **The history folder holds real values, also of cells you hide from Claude.** Let Claude look at the history only through
-> `calc_history`, which hides them, and never give an AI the files in `~/.local/share/calc-mcp/history` or a backup of them.
-> **AI agents: read [AGENTS.md](AGENTS.md) before installing or using this.**
+*A real Calc window and the real tools, with made-up data. The chat lines and the labels are only an illustration.*
 
-Status: early. Linux only. Developed on Arch Linux, KDE on Wayland, LibreOffice 26.8, Python 3.14, with Claude Desktop and Claude
-Code. Other distributions and desktops have not been tried yet; reports are welcome.
+It does one thing, spreadsheets, and it is made for people who care about what is in them. (For Writer or Impress, take a general LibreOffice
+MCP server.)
+
+- **You decide what these tools show Claude.** Hide sheets and cells, or show amounts only as a percentage of a base.
+- **Old contents are kept.** Every change by Claude is recorded with what was there before, for good, also after you close the workbook. The
+  contents of any changed cell can be put back.
+- **It does not save on its own.** The file is never closed, reopened or edited on disk behind your back.
+- **No network port.** The server talks to LibreOffice through a pipe on your computer that other accounts cannot open. No tool runs programs
+  or a shell, macros are off until you allow them, and a new folder is a question to you first.
+- **Most of Calc:** formulas, formats, tables, charts, pivot tables, pictures, filters, printing, PDF ([list](docs/coverage.md)).
+- It knows what you have selected ("add this up") and repeats it in the chat.
+
+**Good to know:** what Claude reads from the workbook goes to Anthropic, like anything else you show Claude. The privacy rules are for what
+should not. A Claude that can read your files, such as Claude Code, could still open the workbook itself; [SECURITY.md](SECURITY.md) says how
+to stop that and what else the rules cannot do.
+
+Status: early. Developed on Arch Linux, KDE on Wayland, LibreOffice 26.8, Python 3.14, with Claude Desktop and Claude Code. Other
+distributions and desktops have not been tried yet; reports are welcome.
 
 ## Install
 
+**AI agents: read [AGENTS.md](AGENTS.md) first.**
+
+You need LibreOffice from the packages of your system (not Flatpak or Snap) that has been started at least once, Python 3.11+ with the `uno`
+module for `/usr/bin/python3` (Debian and Ubuntu: `python3-uno python3-venv`), `pdftoppm` (poppler), and `kdialog` or `zenity` for questions
+to you. Quit Claude Desktop first, otherwise its part is skipped.
+
 ```sh
 git clone https://github.com/outrider007/libreoffice-calc-mcp && cd libreoffice-calc-mcp
-/usr/bin/python3 scripts/install.py            # --only venv|office|code|desktop for single parts, --undo to put things back
+/usr/bin/python3 scripts/install.py
 ```
 
-The installer says what is missing. It needs LibreOffice from the packages of your system (not Flatpak or Snap), the `uno` module for
-`/usr/bin/python3` (Debian and Ubuntu: `python3-uno python3-venv`), Python 3.11+, `pdftoppm` (poppler), and `kdialog` or `zenity` for
-questions to you. Quit Claude Desktop before `--only desktop`. It backs up every settings file it changes.
+The installer says what is missing. It needs no root. It makes a Python environment in `~/.local/share/calc-mcp` with packages from PyPI, turns
+on the pipe in LibreOffice, registers the server in Claude Code and Claude Desktop, and adds rules to Claude Code (always ask before private
+values and macros, never read the history folder). Changed settings files are backed up next to the originals. `--only venv|office|code|desktop`
+does single parts, `--undo` puts things back.
 
-Any other MCP client: a stdio server, command `~/.local/share/calc-mcp/venv/bin/python -m calc_mcp`.
+**First try:** start Claude, open a workbook in Calc, select a few numbers and write *"add this up"*.
+
+**Upgrade:** `git pull && /usr/bin/python3 scripts/install.py --only venv`, then restart Claude.
+
+Any other MCP client: a stdio server, command `/home/YOU/.local/share/calc-mcp/venv/bin/python -m calc_mcp`.
 
 ## Tools
 
@@ -48,7 +68,8 @@ Any other MCP client: a stdio server, command `~/.local/share/calc-mcp/venv/bin/
 
 What works from each menu, and what does not: [docs/coverage.md](docs/coverage.md).
 
-It is safe to always allow the reading tools. Keep the question for `calc_destructive`, `calc_restore` and `calc_reveal`.
+In your Claude app you can safely always allow the tools that only read: `calc_status`, `calc_read`, `calc_find`, `calc_snapshot`,
+`calc_goal_seek`, `calc_changes`, `calc_history`. Keep the question for `calc_destructive`, `calc_restore` and `calc_reveal`.
 
 ## Settings
 
@@ -70,13 +91,16 @@ base = "Account!B1"                         # 100 %; hidden automatically, with 
 # allow_write = true                        # see SECURITY.md
 ```
 
+> **The history folder holds real values, also of cells you hide from Claude.** Let Claude look at the history only through
+> `calc_history`, which hides them, and never give an AI the files in `~/.local/share/calc-mcp/history` or a backup of them.
+
 ### Saving anywhere
 
 - **Your folders** (`folders`, or Documents when it is not set): no question.
 - **Any other folder** your account may write to: a window asks. Tick the box in it and that folder is free from then on, for opening and
   saving. The list is in `~/.config/calc-mcp/allowed-folders.txt`; delete a line to take it back.
-- **A system folder** (`/opt`, `/srv`): after the window the system asks for your password itself (needs `pkexec`). It gets a copy that belongs to
-  you; the workbook stays open where it was, because LibreOffice opens files there read-only.
+- **A system folder** (`/opt`, `/srv`): after the window the system asks for your password itself (needs `pkexec` and
+  coreutils 9.5 or newer). It gets a copy that belongs to you; the workbook stays open where it was, because LibreOffice opens files there read-only.
 
 Existing files are never replaced this way. The box needs `kdialog`; with `zenity` you are asked every time.
 
@@ -102,8 +126,9 @@ are not touched. What we learned about LibreOffice the hard way is in [docs/libr
 
 ## Responsibility
 
-An AI can misunderstand you or make a mistake. That is why Ctrl+Z takes back its steps, old contents stay in the history, nothing is saved
-unless you say so, and the risky things ask first. Still, look over what it did, and keep your own backup of workbooks that matter.
+An AI can misunderstand you or make a mistake. That is why Ctrl+Z takes back its steps (except a few things such as page setup and macro
+code), old contents stay in the history, and your Claude app asks before the risky tools as long as you leave that question on. Still, look
+over what it did, and keep your own backup of workbooks that matter.
 
 This is a free hobby project under the [MIT license](LICENSE): it comes as it is, without any warranty. You use it at your own risk, and the
 author is not liable for damage or lost data, including what an AI agent does with it. It is not affiliated with The Document Foundation or

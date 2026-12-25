@@ -26,11 +26,11 @@ XCU = """<?xml version="1.0" encoding="UTF-8"?>
 
 
 class Sandbox:
-    def __init__(self, pipe: str, root: str | None = None, ui: str = "cs"):
+    def __init__(self, pipe: str, root: str | None = None, ui: str = "cs", height: int = 800):
         assert pipe != "claude_calc", "that is the user's real pipe"
         self.pipe = pipe
         self.root = pathlib.Path(root or tempfile.mkdtemp(prefix="calcmcp-"))
-        self.ui = ui
+        self.ui, self.height = ui, height
         self.proc: subprocess.Popen | None = None
 
     def start(self, *files: str) -> "Sandbox":
@@ -62,7 +62,7 @@ class Sandbox:
         kwin_env.pop("QT_QPA_PLATFORM")
         kwin_env["KWIN_WAYLAND_NO_PERMISSION_CHECKS"] = "1"  # lets tests/keys.py type here
         self.proc = subprocess.Popen(
-            ["dbus-run-session", f"--config-file={bus}", "--", "kwin_wayland", "--virtual", "--width", "1280", "--height", "800",
+            ["dbus-run-session", f"--config-file={bus}", "--", "kwin_wayland", "--virtual", "--width", "1280", "--height", str(self.height),
              "--no-lockscreen", "--no-global-shortcuts", "--socket", "wl-test", str(inner)],
             env=kwin_env, stdout=log, stderr=log, stdin=subprocess.DEVNULL, start_new_session=True)
         return self

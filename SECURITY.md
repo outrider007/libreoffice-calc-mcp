@@ -10,6 +10,9 @@ LibreOffice Calc MCP runs with the rights of your account, outside any sandbox. 
 - **Any program running under your own account can use the same pipe**, just as it can read your files. That is how the pipe of
   LibreOffice works; LibreOffice Calc MCP cannot prevent it.
 
+**What Claude reads goes to Anthropic**, like anything else you show Claude, also the values you allow with `calc_reveal`. The privacy rules below
+decide what these tools hand over.
+
 ## What Claude can do with it
 
 - There is no tool that runs programs or a shell.
