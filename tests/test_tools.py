@@ -1,5 +1,6 @@
 """Formatting, structure, files, destructive actions."""
 import subprocess
+import sys
 
 import re
 
@@ -172,8 +173,9 @@ def test_files(doc, tools, folder, link):
     assert (folder / "kopie.ods").exists() and not doc.URL
     assert "warning" in tools.ok("calc_file", action="save_copy", path="kopie.xlsx")
     tools.ok("calc_file", action="export", path=str(folder / "a.pdf"), range="A1:B1")
-    text = subprocess.run(["pdftotext", str(folder / "a.pdf"), "-"], capture_output=True, text=True).stdout
-    assert "žluťoučký" in text
+    assert (folder / "a.pdf").read_bytes().startswith(b"%PDF")
+    if sys.platform != "win32":                  # no pdftotext there
+        assert "žluťoučký" in subprocess.run(["pdftotext", str(folder / "a.pdf"), "-"], capture_output=True, text=True).stdout
     p = tools.ok("calc_file", action="export", path="a.csv")["exported"]
     assert "žluťoučký" in open(p, encoding="utf-8").read()
     assert "nepřepisuji" in tools.fail("calc_file", action="save_copy", path="kopie.ods")
@@ -365,9 +367,9 @@ def test_csv_separator(doc, tools, folder, link, text, wanted):
 def test_csv_export_of_a_range_and_no_overwriting(doc, tools, folder):
     cell(doc, "A1:C3").setDataArray((("a", "x;y", "tajné"), (1.5, 'řekl "ne"', "tajné"), ("dva\nřádky", 3.0, "tajné")))
     old = folder / "report-List1.csv"
-    old.write_text("ručně upravené")
+    old.write_text("ručně upravené", "utf-8")
     r = tools.ok("calc_file", action="export", path="report.csv", range="List1!A1:B3")
-    assert old.read_text() == "ručně upravené" and r["exported"] == str(folder / "report.csv")
+    assert old.read_text("utf-8") == "ručně upravené" and r["exported"] == str(folder / "report.csv")
     import csv
     with open(folder / "report.csv", encoding="utf-8", newline="") as f:
         assert list(csv.reader(f, delimiter=";")) == [["a", "x;y"], ["1,5", 'řekl "ne"'], ["dva\nřádky", "3"]]

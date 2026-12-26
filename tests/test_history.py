@@ -9,6 +9,7 @@ import pytest
 
 from calc_mcp import config, sheets
 from calc_mcp.history import journal, track, versions
+from sandbox import child_env, end_tree
 
 
 def cell(doc, a, sheet=0):
@@ -86,17 +87,17 @@ def test_changed_line_is_noticed(doc, tools):
     for i in range(3):
         tools.ok("calc_write", range="A1", values=[[i]])
     f = only_journal().files()[0]
-    text = f.read_text()
-    f.write_text(text.replace('"after":[[1.0]]', '"after":[[9.0]]'))
+    text = f.read_bytes().decode()
+    f.write_bytes(text.replace('"after":[[1.0]]', '"after":[[9.0]]').encode())
     r = tools.ok("calc_history", action="verify")
     assert not r["ok"] and len(r["altered_at"]) == 1
-    f.write_text("".join(line for i, line in enumerate(text.splitlines(True)) if i != 2))
+    f.write_bytes("".join(line for i, line in enumerate(text.splitlines(True)) if i != 2).encode())
     assert not tools.ok("calc_history", action="verify")["ok"]
     assert "warning" in tools.ok("calc_history")
 
 
 def test_no_history_no_change(doc, tools):
-    if os.getuid() == 0:
+    if sys.platform != "win32" and os.getuid() == 0:
         pytest.skip("root may write anywhere")
     tools.ok("calc_write", range="A1", values=[[1]])
     d = only_journal().dir
@@ -107,7 +108,7 @@ def test_no_history_no_change(doc, tools):
         assert cell(doc, "A1").Value == 1
     finally:
         f.chmod(0o600)
-    assert d.stat().st_mode & 0o777 == 0o700
+    assert sys.platform == "win32" or d.stat().st_mode & 0o777 == 0o700
 
 
 def test_killed_in_the_middle(doc, tools, link):
@@ -124,9 +125,9 @@ write._put = slow
 with lock.writer():
     write.write(link, doc, sheets.Area(0, 0, 0, 0, 0), [[f"r{i}"] for i in range(260)], privacy.shield_for(doc, link))
 """
-    p = subprocess.Popen([sys.executable, "-c", code], env=dict(os.environ, PYTHONPATH="src"), stdout=subprocess.PIPE)
-    assert p.stdout.readline() == b"now\n"
-    p.send_signal(signal.SIGKILL)
+    p = subprocess.Popen([sys.executable, "-c", code], env=child_env(), stdout=subprocess.PIPE)
+    assert p.stdout.readline().strip() == b"now"
+    end_tree(p)
     p.wait()
     assert doc.hasControllersLocked()
     track.tick(link)                                # any other running server cleans up within seconds
@@ -156,7 +157,7 @@ def test_same_contents_stored_once(doc, tools, link):
     a = versions.save(link, doc, j)
     time.sleep(1.1)
     assert versions.save(link, doc, j) == a
-    assert (versions.folder(j) / a).stat().st_mode & 0o777 == 0o400
+    assert (versions.folder(j) / a).stat().st_mode & 0o222 == 0
 
 
 def test_save_reopen_and_offline_changes(doc, tools, link, tmp_path):
@@ -250,7 +251,7 @@ def test_asked_to_quit_during_a_write(doc, box):
     data = [[f"=ROW()+{i}"] for i in range(1500)]
 
     async def go():
-        params = StdioServerParameters(command=sys.executable, args=["-m", "calc_mcp"], env=dict(os.environ, PYTHONPATH="src"))
+        params = StdioServerParameters(command=sys.executable, args=["-m", "calc_mcp"], env=child_env())
         with anyio.move_on_after(12):
             async with Client(stdio_client(params)) as c:
                 await c.call_tool("calc_status", {})
@@ -258,9 +259,10 @@ def test_asked_to_quit_during_a_write(doc, box):
                     tg.start_soon(c.call_tool, "calc_write", {"range": "A1", "values": data})
                     while cell(doc, "A5").Formula == "":
                         await anyio.sleep(0.02)
-                    out = subprocess.run(["pgrep", "-f", "-P", str(os.getpid()), "calc_mcp"], capture_output=True, text=True).stdout.split()
-                    os.kill(int(out[0]), signal.SIGTERM)
-                    await anyio.sleep(3)
+                    if sys.platform != "win32":               # there are no signals there: the client only closes stdin and leaves
+                        out = subprocess.run(["pgrep", "-f", "-P", str(os.getpid()), "calc_mcp"], capture_output=True, text=True).stdout.split()
+                        os.kill(int(out[0]), signal.SIGTERM)
+                        await anyio.sleep(3)
                     tg.cancel_scope.cancel()
     try:
         anyio.run(go)
@@ -347,7 +349,7 @@ def test_version_by_time_finds_a_state_that_came_back(doc, tools, link):
 
 def test_one_save_is_one_line(doc, tools, link, tmp_path):
     d = link.desktop.loadComponentFromURL("private:factory/scalc", "_blank", 0, ())
-    config.path().write_text(f'folders = ["{tmp_path}"]\n')
+    config.path().write_text(f'folders = ["{tmp_path.as_posix()}"]\n', "utf-8")
     servers = [({}, {}, {}) for _ in range(2)]
 
     def ticks():

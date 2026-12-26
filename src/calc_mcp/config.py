@@ -10,7 +10,9 @@ import os
 import pathlib
 import tomllib
 
+from . import system
 from .errors import CalcError
+from .i18n import t
 
 ALIASES = {
     "jazyk": "language", "slozky": "folders", "roura": "pipe", "makra": "macros",
@@ -50,13 +52,11 @@ class Config:
 
 
 def path() -> pathlib.Path:
-    base = os.environ.get("XDG_CONFIG_HOME") or "~/.config"
-    return pathlib.Path(os.environ.get("CALC_MCP_CONFIG") or f"{base}/calc-mcp/config.toml").expanduser()
+    return pathlib.Path(os.environ.get("CALC_MCP_CONFIG") or system.config_dir() / "config.toml").expanduser()
 
 
 def data_dir() -> pathlib.Path:
-    base = os.environ.get("XDG_DATA_HOME") or "~/.local/share"
-    return pathlib.Path(os.environ.get("CALC_MCP_DATA") or f"{base}/calc-mcp").expanduser()
+    return pathlib.Path(os.environ.get("CALC_MCP_DATA") or system.data_dir()).expanduser()
 
 
 def _build(cls, raw, where: str):
@@ -113,6 +113,9 @@ def parse(text: str) -> Config:
             raise ValueError(f"privacy {i}: the rule hides nothing")
         rules.append(PrivacyRule(**r))
     top["privacy"] = rules
+    # a rule with a path that lost a backslash would protect nothing
+    if system.WINDOWS and any(c < " " for p in [*top.get("folders", []), *(r.workbook for r in rules)] for c in p):
+        raise ValueError("a control character in a path: \"C:\\new\" holds a line break, write 'C:\\new' or C:/new")
     return Config(**top)
 
 
@@ -127,4 +130,5 @@ def load() -> Config:
     try:
         return parse(text)
     except (ValueError, TypeError) as e:
-        raise CalcError("config_bad", path=str(p), why=str(e))
+        hint = " " + t("config_backslash") if system.WINDOWS and "\\" in text else ""
+        raise CalcError("config_bad", path=str(p), why=str(e) + hint)

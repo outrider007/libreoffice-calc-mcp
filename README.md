@@ -1,6 +1,6 @@
 # LibreOffice Calc MCP
 
-An MCP server for **Linux** that lets Claude work in the LibreOffice Calc window **you have open right now** (`.ods`, `.xlsx`). You see every
+An MCP server for **Linux and Windows** that lets Claude work in the LibreOffice Calc window **you have open right now** (`.ods`, `.xlsx`). You see every
 change at once, can type at the same time, and Ctrl+Z takes back a whole step of Claude's. [Česky](README.cs.md)
 
 ![Claude adds a column, totals and a chart to an open spreadsheet while the user types into another cell; a private cell stays hidden and Ctrl+Z takes back a change](docs/demo.gif)
@@ -26,6 +26,9 @@ to stop that and what else the rules cannot do.
 Status: early. Developed on Arch Linux, KDE on Wayland, LibreOffice 26.8, Python 3.14, with Claude Desktop and Claude Code. Other
 distributions and desktops have not been tried yet; reports are welcome.
 
+**Windows is new.** The tests pass on Windows 10 with LibreOffice 26.8. Not tried yet: Windows 11, an account without administrator
+rights, and the Claude apps themselves there. The history cannot be locked on Windows, see [below](#lock-the-history-optional).
+
 ## Install
 
 **AI agents: read [AGENTS.md](AGENTS.md) first.**
@@ -44,11 +47,27 @@ on the pipe in LibreOffice, registers the server in Claude Code and Claude Deskt
 values and macros, never read the history folder). Changed settings files are backed up next to the originals. `--only venv|office|code|desktop`
 does single parts, `--undo` puts things back.
 
+### Windows
+
+You need [LibreOffice](https://www.libreoffice.org) 26.8 (64-bit) that has been started at least once; nothing else, it brings its own Python. Close
+LibreOffice and quit Claude completely. Get the files with `git clone` as above, or
+[as a ZIP](https://github.com/outrider007/libreoffice-calc-mcp/archive/refs/heads/main.zip) and unpack it. Then in PowerShell, in that folder:
+
+```powershell
+& "C:\Program Files\LibreOffice\program\python.exe" scripts\install.py
+```
+
+It does the same as above and puts everything into `%USERPROFILE%\.calc-mcp`: packages, settings (`config.toml`) and the history. Where this page says
+`/usr/bin/python3`, use the program above; where it says `~/.config/calc-mcp` or `~/.local/share/calc-mcp`, look there.
+
+### Then
+
 **First try:** start Claude, open a workbook in Calc, select a few numbers and write *"add this up"*.
 
-**Upgrade:** `git pull && /usr/bin/python3 scripts/install.py --only venv`, then restart Claude.
+**Upgrade:** quit Claude, `git pull && /usr/bin/python3 scripts/install.py`, start Claude again.
 
-Any other MCP client: a stdio server, command `/home/YOU/.local/share/calc-mcp/venv/bin/python -m calc_mcp`.
+Any other MCP client: a stdio server, command `/home/YOU/.local/share/calc-mcp/venv/bin/python -P -m calc_mcp`; on Windows
+`C:\Program Files\LibreOffice\program\python.exe` with the argument `C:\Users\YOU\.calc-mcp\calc-mcp-server.py`.
 
 ## Tools
 
@@ -74,7 +93,8 @@ In your Claude app you can safely always allow the tools that only read: `calc_s
 
 ## Settings
 
-`~/.config/calc-mcp/config.toml`, optional. Only you edit it. Czech key names work too.
+`~/.config/calc-mcp/config.toml`, optional. Only you edit it. Czech key names work too. On Windows write paths with `/`, as in
+`"C:/Users/you/Documents"`.
 
 ```toml
 folders = ["~/Documents"]                  # free to open and save; other folders ask you first
@@ -105,6 +125,8 @@ base = "Account!B1"                         # 100 %; hidden automatically, with 
 
 Existing files are never replaced this way. The box needs `kdialog`; with `zenity` you are asked every time.
 
+On Windows, folders only an administrator may write to are refused, and so are network folders (`\\server\share`) unless you list them in `folders`.
+
 ## Troubleshooting
 
 - **"LibreOffice is not running"** although it is: run `scripts/install.py --only office`, then close and open Calc once.
@@ -119,6 +141,9 @@ Existing files are never replaced this way. The box needs `kdialog`; with `zenit
 
 `sudo /usr/bin/python3 -I scripts/lock_history.py --install` makes the history append-only for your own account, so neither
 Claude nor another program can delete or rewrite it. `--test` tries it first, `--unlock` removes it.
+
+**Linux only.** On Windows nothing stops a program you run, or an AI agent with access to your files, from deleting the history. A changed line is
+still noticed. If the history matters to you, back up `%USERPROFILE%\.calc-mcp\history`.
 
 ## Development
 

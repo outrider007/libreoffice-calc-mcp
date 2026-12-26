@@ -6,8 +6,11 @@ import time
 
 import pytest
 
-from calc_mcp import bridge
+from calc_mcp import system
 from conftest import PIPE, ROOT
+from sandbox import child_env
+
+WINDOWS = sys.platform == "win32"
 
 CODE = """import sys
 from calc_mcp import confirm
@@ -25,21 +28,29 @@ except confirm.CalcError as e:
 @pytest.fixture
 def ask(doc):
     def go(*keys, seconds=20, after=1.8, **more):
-        env = {"HOME": os.environ["HOME"], "PATH": "/usr/bin", "PYTHONPATH": os.pathsep.join(p for p in sys.path if p),
-               "CALC_MCP_CONFIG": os.environ["CALC_MCP_CONFIG"], "CALC_MCP_PIPE": PIPE} | more
-        assert not {"DISPLAY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"} & set(env)
-        p = subprocess.Popen([sys.executable, "-c", CODE, str(seconds)], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        if WINDOWS:
+            env = child_env(**more)
+        else:
+            env = {"HOME": os.environ["HOME"], "PATH": "/usr/bin", "PYTHONPATH": os.pathsep.join(p for p in sys.path if p),
+                   "CALC_MCP_CONFIG": os.environ["CALC_MCP_CONFIG"], "CALC_MCP_PIPE": PIPE} | more
+            assert not {"DISPLAY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"} & set(env)
+        p = subprocess.Popen([sys.executable, "-c", CODE, str(seconds)], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8")
         if keys:
             time.sleep(after)
             assert p.poll() is None, p.communicate()
+            if WINDOWS:
+                import win32gui
+                keys[0].bring_forward(win32gui.FindWindow(None, "LibreOffice Calc MCP"))
+                time.sleep(0.2)
             keys[0].type(*keys[1:])
         out, err = p.communicate(timeout=30)
         return out.strip() or err
     return go
 
 
+@pytest.mark.skipif(WINDOWS, reason="needed only where a screen has a name")
 def test_the_screen_is_the_one_of_the_office(box, doc):
-    env = bridge.office_environment(PIPE)
+    env = system.office_environment(PIPE)
     assert env["WAYLAND_DISPLAY"] == "wl-test" and env["XDG_RUNTIME_DIR"] == str(ROOT / "box" / "run")
 
 
@@ -65,6 +76,7 @@ def test_no_answer(ask):
     assert ask(seconds=3).startswith("confirm_timeout")
 
 
+@pytest.mark.skipif(WINDOWS, reason="kdialog; see test_windows.py")
 def test_window_that_cannot_open(ask, tmp_path):
     r = ask(CALC_MCP_PIPE="calc_test_nothing_listens_here")       # no office to ask, and no screen of our own
     assert r.startswith("confirm_window") and "screen" in r

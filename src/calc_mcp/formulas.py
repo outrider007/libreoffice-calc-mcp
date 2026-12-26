@@ -9,6 +9,7 @@ import dataclasses
 import functools
 import re
 
+from .errors import CalcError
 from .sheets import MAX_COL, MAX_ROW, Area, col_index, from_range_address
 
 SHEET = r"\$?(?:'(?:[^']|'')+'|[^\W\d]\w*)\."
@@ -139,16 +140,47 @@ def outside_files(formula: str) -> list[str]:
     return [m.replace("''", "'") for m in FILES.findall(formula)]
 
 
-def outside(formula: str) -> bool:
-    """May the formula fetch data from the web, other programs or other files? Doubt means yes."""
-    text = formula.strip().removeprefix("{").removeprefix("=")
-    tokens, pos = [], 0
+def _tokens(formula: str) -> list | None:
+    text, out, pos = formula.strip().removeprefix("{").removeprefix("="), [], 0
     while pos < len(text):
         m = TOKEN.match(text, pos)
         if not m:
-            return bool(re.search(r"WEBSERVICE|DDE|RTD|INDIRECT|#|://|\[", text, re.I))
-        tokens.append(m)
+            return None
+        out.append(m)
         pos = m.end()
+    return out
+
+
+def check_addresses(formula: str, whole: bool = True) -> None:
+    """DDE reads a file past the privacy rules (=DDE("soffice";"/private.ods";"A1")), and on Windows it and RTD can start programs.
+    `whole` is for Windows, where a mere look at \\\\server\\x sends a hash of the password there: the place a formula reads must
+    stand in it as a text, not be put together or come from a cell."""
+    if not outside(formula):
+        return
+    tokens = _tokens(formula)
+    if tokens is None:
+        if re.search(r"DDE|RTD", formula, re.I):
+            raise CalcError("external_dde")
+        if whole:
+            raise CalcError("external_computed")
+        return
+    for i, m in enumerate(tokens):
+        f = (m["func"] or "").upper().rsplit(".", 1)[-1]
+        first = next((x["text"] or "" for x in tokens[i + 1:] if not (x["op"] or "").isspace()), "")[1:]
+        if f in ("DDE", "RTD"):
+            raise CalcError("external_dde")
+        if not whole:
+            continue
+        if (f == "WEBSERVICE" and not re.match(r"https?://", first, re.I)) or \
+                (f == "INDIRECT" and not _plain_address(tokens[i + 1:]) and not FILES.match(first)):
+            raise CalcError("external_computed")
+
+
+def outside(formula: str) -> bool:
+    """May the formula fetch data from the web, other programs or other files? Doubt means yes."""
+    tokens = _tokens(formula)
+    if tokens is None:
+        return bool(re.search(r"WEBSERVICE|DDE|RTD|INDIRECT|#|://|\[", formula, re.I))
     for i, m in enumerate(tokens):
         if m["outside"]:
             return True

@@ -2,6 +2,7 @@
 import base64
 import json
 import re
+import sys
 
 import pytest
 
@@ -138,13 +139,25 @@ def pdf_text(book, link, tools):
         if cmd[0] == "pdftoppm":
             seen.append(real(["pdftotext", "-layout", "-", "-"], input=kw["input"], capture_output=True).stdout.decode())
         return real(cmd, **kw)
+
+    def spy_copy(link, copy, *a):
+        """Windows: no PDF on the way, the office draws this copy. Whatever could be drawn is in its cells."""
+        for i in range(copy.Sheets.Count):
+            a1 = sheets.used_area(copy, i)
+            rng = sheets.get_range(copy, a1)
+            seen.extend(rng.getCellByPosition(c, r).String for r in range(rng.Rows.Count) for c in range(rng.Columns.Count))
+        return dump(link, copy, *a)
+    dump = snapshot.dump
+    if sys.platform == "win32":
+        snapshot.dump = spy_copy
     snapshot.subprocess.run = spy
     try:
         shield = privacy.shield_for(book, link)
         for i in range(book.Sheets.Count):
             snapshot.png(link, book, sheets.used_area(book, i), shield)
     finally:
-        snapshot.subprocess.run = real
+        snapshot.subprocess.run, snapshot.dump = real, dump
+    assert seen, "nothing was looked at"
     return "\n".join(seen)
 
 
@@ -226,6 +239,7 @@ def test_reveal(book, tools, monkeypatch):
     tools.ok("calc_reveal", range="Obchody!A1", reason="x")
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="kdialog; see test_windows.py")
 def test_no_window_means_no(monkeypatch):
     monkeypatch.setattr(confirm.shutil, "which", lambda n: None)
     with pytest.raises(CalcError, match="kdialog"):

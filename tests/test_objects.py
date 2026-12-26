@@ -1,3 +1,4 @@
+import pathlib
 import struct
 import time
 import zlib
@@ -87,7 +88,7 @@ def test_image_note_shape_control(data, tools, tmp_path):
     assert abs(shape.Size.Width - 5000) < 5 and abs(shape.Size.Height - 2500) < 5
     for bad in ("macro:///x", "file:///etc/passwd", "vnd.sun.star.script:x", str(tmp_path / "x.sh")):
         tools.fail("calc_object", action="change", kind="image", name=r["image"], options={"link": bad})
-    assert "/etc/x.png" in tools.fail("calc_object", action="create", kind="image", options={"path": "/etc/x.png", "at": "A9"})
+    assert str(pathlib.Path("/etc/x.png").absolute()) in tools.fail("calc_object", action="create", kind="image", options={"path": "/etc/x.png", "at": "A9"})
     tools.ok("calc_object", action="create", kind="note", options={"at": "C2", "text": "pozor"})
     assert data.Sheets.getByIndex(0).getCellRangeByName("C2").Annotation.String == "pozor"
     assert tools.ok("calc_object", action="delete", kind="note", options={"at": "C2"})["deleted_note"] == "pozor"

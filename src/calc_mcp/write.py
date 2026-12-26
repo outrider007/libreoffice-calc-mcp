@@ -8,7 +8,7 @@ import re
 import uno
 from com.sun.star.lang import Locale
 
-from . import cells, formulas, privacy
+from . import cells, formulas, privacy, system
 from .bridge import interruptible, pv
 from .ctx import block
 from .errors import CalcError
@@ -288,6 +288,8 @@ def check(doc, a: Area, data, allow_external: bool, shield) -> None:
     if not allow_external and any(isinstance(v, str) and v.startswith("=") and reaches_outside(v)
                                   for line in data for v in line):
         raise CalcError("external_formula")
+    for v in (v for line in data for v in line if isinstance(v, str) and v.startswith("=")):
+        formulas.check_addresses(v, whole=system.WINDOWS)
     if any(privacy.private_file(f, doc) for line in data for v in line if isinstance(v, str) and v.startswith("=")
            for f in formulas.outside_files(v)):
         raise CalcError("external_private")
@@ -380,7 +382,7 @@ def write(link, doc, at: Area, values, shield, expected=None, label: str | None 
             now = set(doc.ExternalDocLinks.ElementNames)
             if now - links and not allow_external:
                 raise CalcError("external_formula")
-            if (outside or now - links) and any(privacy.private_file(u, doc) for u in now):
+            if (outside or now - links) and any(privacy.private_file(u, doc, u in links) for u in now):
                 raise CalcError("external_private")
             return renewed
         except BaseException:

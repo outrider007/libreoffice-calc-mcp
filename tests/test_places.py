@@ -2,6 +2,7 @@
 import os
 import pathlib
 import stat
+import sys
 
 import pytest
 
@@ -37,6 +38,8 @@ def window(monkeypatch):
 @pytest.fixture
 def system(tmp_path, monkeypatch):
     """A folder this account cannot write to, and a stand-in for pkexec that can."""
+    if sys.platform == "win32":
+        pytest.skip("no pkexec there; such a folder is refused")
     d = tmp_path / "system"
     d.mkdir()
     d.chmod(0o555)
@@ -88,15 +91,17 @@ def test_always_is_for_the_folder(doc, tools, free, window, tmp_path):
 
 
 def test_one_click_does_not_open_everything(free, monkeypatch, tmp_path):
-    monkeypatch.setenv("HOME", str(tmp_path / "home" / "jana"))
+    for name in ("HOME", "USERPROFILE"):                                             # Linux, Windows
+        monkeypatch.setenv(name, str(tmp_path / "home" / "jana"))
     (tmp_path / "home" / "jana").mkdir(parents=True)
-    home = pathlib.Path.home()
-    for d in (home, home.parent, pathlib.Path("/"), pathlib.Path("/mnt")):
+    home, disk = pathlib.Path.home(), pathlib.Path(tmp_path.anchor)                  # / or C:\
+    assert home.name == "jana"
+    for d in (home, home.parent, disk, disk / "mnt"):
         assert places.alone(d) and places.remember(d)
-    assert places.known(home / "x.ods") and places.known(pathlib.Path("/mnt/x.ods")) and places.known(pathlib.Path("/x.ods"))
-    for p in (home / "Stažené" / "x.ods", pathlib.Path("/mnt/disk/x.ods"), pathlib.Path("/etc/x.ods")):
+    assert places.known(home / "x.ods") and places.known(disk / "mnt" / "x.ods") and places.known(disk / "x.ods")
+    for p in (home / "Stažené" / "x.ods", disk / "mnt" / "disk" / "x.ods", disk / "etc" / "x.ods"):
         assert not places.known(p), p
-    assert not places.alone(home / "Stažené") and not places.alone(pathlib.Path("/mnt/disk"))
+    assert not places.alone(home / "Stažené") and not places.alone(disk / "mnt" / "disk")
 
 
 def test_no_question_when_it_cannot_be_saved_anyway(doc, tools, free, window, tmp_path):
@@ -106,7 +111,7 @@ def test_no_question_when_it_cannot_be_saved_anyway(doc, tools, free, window, tm
     assert "druh souboru" in tools.fail("calc_file", **SAVE, path=str(tmp_path / "x.sh"))
     assert "historií" in tools.fail("calc_file", **SAVE, path=str(cfg.path().parent / "x.ods"))
     assert "neexistuje" in tools.fail("calc_file", action="open", path=str(tmp_path / "neni.ods"))
-    assert "neexistuje" in tools.fail("calc_file", **SAVE, path="/proc/neni/x.ods")
+    assert "neexistuje" in tools.fail("calc_file", **SAVE, path="Q:/neni/x.ods" if os.name == "nt" else "/proc/neni/x.ods")
     assert not window.seen and (tmp_path / "je.ods").read_text() == "moje"
 
 

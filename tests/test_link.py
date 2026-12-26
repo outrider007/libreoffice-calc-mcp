@@ -9,15 +9,18 @@ import time
 
 import pytest
 
-from calc_mcp import bridge
+from calc_mcp import bridge, system
 from calc_mcp.bridge import Office
 from calc_mcp.errors import CalcError
+from sandbox import child_env
 
+WINDOWS = sys.platform == "win32"
 TEXT = {"pipe_unsafe": "nepatří tomuto", "timeout": "neodpověděl", "not_listening": "není zapnuté"}
 
 
+@pytest.mark.skipif(WINDOWS, reason="a pipe is not a file there")
 def test_no_network_port_and_private_pipe(link, box):
-    p = bridge.pipe_file(box.pipe)
+    p = system.pipe_file(box.pipe)
     st = p.lstat()
     assert st.st_uid == os.getuid() and not stat.S_IMODE(st.st_mode) & 0o022     # connecting needs write permission
     pids = subprocess.run(["pgrep", "-f", f"{box.root}/profile"], capture_output=True, text=True).stdout.split()
@@ -25,12 +28,14 @@ def test_no_network_port_and_private_pipe(link, box):
     assert pids and not any(f"pid={pid}," in listening for pid in pids)
 
 
+@pytest.mark.skipif(WINDOWS, reason="a pipe is not a file there")
 def test_foreign_pipe_is_refused(monkeypatch, tmp_path):
     import socket
     fake = tmp_path / "s"
     s = socket.socket(socket.AF_UNIX)
     s.bind(str(fake))
-    monkeypatch.setattr(bridge, "pipe_file", lambda name: fake)
+    from calc_mcp import linux
+    monkeypatch.setattr(linux, "pipe_file", lambda name: fake)
     fake.chmod(0o777)
     with pytest.raises(CalcError, match=TEXT["pipe_unsafe"]):
         bridge.check_pipe("x")
@@ -89,8 +94,8 @@ print("ready", flush=True); sys.stdin.readline(); time.sleep(1)
 print(o.call(lambda l: sheets.open_docs(l)[0].UndoManager.getAllUndoActionTitles(), 5), flush=True)
 os._exit(0)
 """
-    p = subprocess.Popen([sys.executable, "-c", code], env=dict(os.environ, PYTHONPATH="src"), stdin=subprocess.PIPE,
-                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    p = subprocess.Popen([sys.executable, "-c", code], env=child_env(), stdin=subprocess.PIPE,
+                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8")
     lines = []
     while (line := p.stdout.readline()) and line != "ready\n":
         lines.append(line.strip())
@@ -107,7 +112,7 @@ os._exit(0)
 def test_office_dies_during_a_change(doc):
     """The write must end with a clear message, not wait forever for an answer that never comes."""
     code = """
-import os, signal, subprocess, sys, time
+import os, sys, time
 sys.path[:0] = ["src", "tests"]
 from sandbox import Sandbox
 from calc_mcp import sheets
@@ -117,10 +122,9 @@ pipe = f"calc_dies_{os.getpid()}"
 s = Sandbox(pipe).start(); k = s.wait(); time.sleep(1); o = Office(pipe)
 def change(l):
     d = sheets.open_docs(l)[0]
-    pid = subprocess.run(["pgrep", "-f", f"soffice.bin.*{s.root}/profile"], capture_output=True, text=True).stdout.split()
     def go():
         d.Sheets.getByIndex(0).getCellByPosition(0, 0).Value = 1
-        for p in pid: os.kill(int(p), signal.SIGKILL)
+        s.kill_office()
         time.sleep(0.5)
         d.Sheets.getByIndex(0).getCellByPosition(0, 1).Value = 1
     l.main(go)
@@ -129,7 +133,7 @@ try: o.call(change, 15); print("nothing")
 except CalcError as e: print(e.key, time.time() - t < 5, flush=True)
 s.stop(); os._exit(0)
 """
-    r = subprocess.run([sys.executable, "-c", code], env=dict(os.environ, PYTHONPATH="src"), capture_output=True, text=True, timeout=60)
+    r = subprocess.run([sys.executable, "-c", code], env=child_env(), capture_output=True, encoding="utf-8", timeout=60)
     assert r.stdout.strip() == "office_closed True", r.stdout + r.stderr[-800:]
 
 
@@ -143,7 +147,7 @@ def test_real_stdio_server(doc, box):
     import anyio
     from mcp import Client
     from mcp.client.stdio import StdioServerParameters, stdio_client
-    env = dict(os.environ, PYTHONPATH="src")
+    env = child_env()
 
     async def go():
         async with Client(stdio_client(StdioServerParameters(command=sys.executable, args=["-m", "calc_mcp"], env=env))) as c:
@@ -156,12 +160,16 @@ def test_real_stdio_server(doc, box):
 
 def test_servers_share_the_lock(monkeypatch, tmp_path):
     """The name of the folder must stay: an older server that is still running locks there too."""
-    import fcntl
     from calc_mcp import lock
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
+    monkeypatch.setenv("CALC_MCP_RUN", str(tmp_path / "calc-mcp"))
     (tmp_path / "calc-mcp").mkdir()
     with open(tmp_path / "calc-mcp/write.lock", "a") as other:
-        fcntl.flock(other, fcntl.LOCK_EX)
+        if WINDOWS:
+            system.lock(other.fileno(), wait=True)
+        else:
+            import fcntl
+            fcntl.flock(other, fcntl.LOCK_EX)
         assert lock.try_lock("write") is None
         with pytest.raises(CalcError):
             with lock.writer(0.1):
@@ -236,8 +244,8 @@ for _ in range(50):
 print("lock", "free" if f else "held", flush=True)
 os._exit(0)
 """
-    p = subprocess.Popen([sys.executable, "-c", code], env=dict(os.environ, PYTHONPATH="src"), stdin=subprocess.PIPE,
-                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    p = subprocess.Popen([sys.executable, "-c", code], env=child_env(), stdin=subprocess.PIPE,
+                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8")
     lines = []
     while (line := p.stdout.readline()) and line != "ready\n":
         lines.append(line.strip())

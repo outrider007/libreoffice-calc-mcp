@@ -58,9 +58,23 @@ def test_existing_link(book, tools, other):
 def test_url_variants(book, tools, other, url):
     p = other("tajne/x.ods", str(ROOT) + "/tajne/*")
     assert privacy.protected_name(cfgmod.load(), "x.ods", str(p))
-    u = url.format(p if "/tmp/." not in url else str(p).removeprefix("/tmp"))
+    f = "/" + p.as_posix().lstrip("/")                       # on Windows /C:/...
+    u = url.format(f if "/tmp/." not in url else f.removeprefix("/tmp"))
     r = tools("calc_write", range="Volný!A1", values=[[f"='{u}'#$Účet.B1"]], allow_external=True); show(book, r)
     clean(T(r))
+
+
+def test_dde_is_no_way_around(book, tools, other):
+    """=DDE("soffice";file;cell) opens the file by itself; 0.2.0 checked only 'file'#."""
+    p = other()
+    for f in (f'=DDE("soffice";"{p}";"Účet.B1")', f'=1+dde("SOFFICE"; "file://{p}";"Účet.B1:B2")', f'=IFERROR(DDE("soffice";"{p}"&"";"Účet.B1");0)',
+              f'={{DDE("soffice";"{p}";"Účet.B1")', '=RTD("a";"";"b")'):
+        for allowed in True, False:
+            r = tools("calc_write", range="Volný!A1", values=[[f]], allow_external=allowed)
+            assert r.is_error and cell(book, "A1", "Volný").Formula == "", f
+            clean(T(r))
+        assert "allow_external" in tools.fail("calc_format", range="Volný!B1", conditional=[{"when": "formula", "value": f[1:] + ">1", "format": {"bold": True}}]), f
+    assert not book.DDELinks.ElementNames
 
 
 def test_shape_on_hidden_sheet(book, link, tools):

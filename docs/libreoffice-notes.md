@@ -85,3 +85,22 @@ When the user closes a message at the very moment the time runs out, the step ma
 - `kdialog` also returns 1 for arguments it does not understand, at once and with a message. An answer counts only after 0.7 s and
   without such a message. A lost screen gives 255, a signal a negative number.
 - The icons on the buttons would mislead; `src/calc_mcp/dialog/kdeglobals` turns them off for this window.
+
+## Windows (10 22H2, LibreOffice 26.8.4)
+
+- When the office ends during a call, the error is not always `DisposedException`; it can be `UnknownPropertyException: cannot get value Sheets`. So after
+  any unexpected error `bridge.py` asks whether the office still answers.
+- On a busy computer the first call of a new connection ended with "bridge disposed during call" several times in a row, while the office lived on. We could not
+  bring it about on purpose (28 of 28 connections right after a start were fine), so `Link` simply tries for three seconds.
+- `ooSetupConnectionURL` works as on Linux. The pipe is `\\.\pipe\OSL_PIPE_<SID of the account>_<name>`, and no port is open. Before
+  connecting, the server asks Windows which process holds the other end and refuses one of another account. That needs one connection
+  which is closed at once; the office does not mind.
+- `sys.executable` in the Python of LibreOffice is the folder `python-core-3.13.x`. `program\python.exe` is a wrapper that sets `PYTHONHOME`,
+  `PYTHONPATH`, `UNO_PATH` and starts the real one, so ending it alone leaves the real one running. With `-I`, `uno` is not found.
+- `soffice.exe` as well only starts `soffice.bin`; `taskkill /T` ends both.
+- `calc_png_Export` draws the first printed page with 96 dots per inch. `PixelWidth` changes the size of the picture but not of what is in it, so
+  `snapshot.py` scales the page. Without print ranges it draws the first sheet whatever is selected.
+- `GraphicProvider.storeGraphic` writes nothing into a `SequenceOutputStream` and ignores the wanted size for a PDF.
+- The mark "read-only" belongs to the file, not to its name: a hard link to such a file cannot be removed. A version gets it only at the end.
+- `os.open` without `O_BINARY` turns `\n` into `\r\n`, which would break the hashes of the history.
+- Typing while Claude writes, one undo step for a write and a hundred writes in a row work the same as on Linux.

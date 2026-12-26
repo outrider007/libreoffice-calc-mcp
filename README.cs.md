@@ -1,6 +1,6 @@
 # LibreOffice Calc MCP
 
-MCP server pro **Linux**: Claude pracuje přímo v okně LibreOffice Calc, **které máš právě otevřené** (`.ods`, `.xlsx`). Každou změnu vidíš hned,
+MCP server pro **Linux a Windows**: Claude pracuje přímo v okně LibreOffice Calc, **které máš právě otevřené** (`.ods`, `.xlsx`). Každou změnu vidíš hned,
 můžeš u toho psát a Ctrl+Z vrátí celý Claudův krok. [English](README.md)
 
 ![Claude doplní do otevřené tabulky sloupec, součty a graf, zatímco uživatel píše vedle; skrytá buňka zůstane skrytá a Ctrl+Z změnu vrátí](docs/demo.gif)
@@ -24,6 +24,9 @@ pravidla neumí, je v [SECURITY.md](SECURITY.md) (anglicky).
 
 Stav: začátek. Vyvíjeno na Arch Linuxu, KDE s Waylandem, LibreOffice 26.8, Python 3.14, s Claude Desktop a Claude Code. Jinde zatím nezkoušeno.
 
+**Windows je novinka.** Testy procházejí na Windows 10 s LibreOffice 26.8. Zatím nevyzkoušeno: Windows 11, účet bez práv správce a samotné aplikace
+Claude. Historie se na Windows nedá zamknout, viz [níže](#zámek-historie-nepovinné).
+
 ## Instalace
 
 **AI agenti: nejdřív si přečtěte [AGENTS.md](AGENTS.md).**
@@ -41,15 +44,30 @@ Co chybí, řekne instalátor sám. Roota nepotřebuje. Vytvoří prostředí Py
 rouru, zaregistruje server v Claude Code a Claude Desktop a do Claude Code přidá pravidla (na skryté hodnoty a makra se vždy ptát, složku
 historie nikdy nečíst). Změněné soubory nastavení zálohuje vedle původních. `--only venv|office|code|desktop` udělá jen část, `--undo` vše vrátí.
 
+### Windows
+
+Potřebuješ jen [LibreOffice](https://cs.libreoffice.org) 26.8 (64bitový), který jsi už aspoň jednou spustil. Python má svůj. Zavři LibreOffice, úplně
+ukonči Clauda. Soubory stáhni přes `git clone` jako výše, nebo
+[jako ZIP](https://github.com/outrider007/libreoffice-calc-mcp/archive/refs/heads/main.zip) a rozbal. Pak v PowerShellu v té složce spusť:
+
+```powershell
+& "C:\Program Files\LibreOffice\program\python.exe" scripts\install.py
+```
+
+Udělá totéž co výše. Balíčky, nastavení (`config.toml`) i historie jsou v `%USERPROFILE%\.calc-mcp`. Kde se tu píše `/usr/bin/python3`, použij
+program výše, a místo `~/.config/calc-mcp` a `~/.local/share/calc-mcp` hledej tam.
+
+### Potom
+
 **První zkouška:** spusť Clauda, otevři sešit v Calcu, vyber pár čísel a napiš *„sečti tohle“*.
 
-**Nová verze:** `git pull && /usr/bin/python3 scripts/install.py --only venv`, pak Clauda restartuj.
+**Nová verze:** ukonči Clauda, `git pull && /usr/bin/python3 scripts/install.py` a Clauda zase spusť.
 
 Seznam nástrojů je v [anglickém README](README.md#tools) a na [Glamě](https://glama.ai/mcp/servers/outrider007/libreoffice-calc-mcp).
 
 ## Nastavení
 
-`~/.config/calc-mcp/config.toml`, nepovinné. Upravuješ ho jen ty.
+`~/.config/calc-mcp/config.toml`, nepovinné. Upravuješ ho jen ty. Na Windows piš cesty s `/`, třeba `"C:/Users/ty/Documents"`.
 
 ```toml
 slozky = ["~/Dokumenty"]                    # tady otevírá a ukládá bez ptaní, jinde se zeptá
@@ -86,6 +104,8 @@ V aplikaci Claude můžeš natrvalo povolit nástroje, které jen čtou: `calc_s
 
 Existující soubor se takhle nikdy nepřepíše. Políčko umí `kdialog`, se `zenity` se okno ptá pokaždé.
 
+Na Windows server odmítne složky, kam smí jen správce, a také síťové (`\\server\slozka`), pokud nejsou ve `slozky`.
+
 ## Když něco nejde
 
 - **„LibreOffice neběží“**, a přitom běží: spusť `scripts/install.py --only office` a jednou Calc zavři a otevři.
@@ -105,6 +125,9 @@ sudo /usr/bin/python3 -I scripts/lock_history.py --unlock      # zruší, třeba
 ```
 
 Do historie pak jde jen přidávat. Smazat ani přepsat ji nemůže Claude, server ani jiný program pod tvým účtem, jen root.
+
+**Jen na Linuxu.** Na Windows může historii smazat kterýkoli tvůj program i AI agent, který smí na tvoje soubory. Změněný řádek se pozná i tam. Když ti na
+historii záleží, zálohuj si `%USERPROFILE%\.calc-mcp\history`.
 
 ## Odpovědnost
 

@@ -10,7 +10,7 @@ import time
 import zipfile
 import zlib
 
-from .. import config
+from .. import config, system
 from ..errors import CalcError
 from ..sheets import dump
 from .journal import Journal, make_dir
@@ -47,7 +47,7 @@ def _whole(p: pathlib.Path, mark: str) -> bool:
 
 
 def _write(p: pathlib.Path, data: bytes):
-    fd = os.open(p, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC, 0o400)
+    fd = system.open_new(p, system.FINISHED)
     with os.fdopen(fd, "wb") as f:
         f.write(data)
         f.flush()
@@ -82,11 +82,8 @@ def save(link, doc, j: Journal) -> str:
                 _write(target, data)
         finally:
             waiting.unlink(missing_ok=True)
-        fd = os.open(folder(j), os.O_RDONLY)
-        try:
-            os.fsync(fd)
-        finally:
-            os.close(fd)
+        system.seal(target)
+        system.sync_dir(folder(j))
     except OSError as e:
         raise CalcError("history_unwritable", path=str(folder(j)), why=e.strerror or str(e)) from None
     return target.name

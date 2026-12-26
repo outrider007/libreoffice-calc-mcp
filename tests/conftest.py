@@ -1,22 +1,37 @@
 import os
 import pathlib
 import shutil
+import sys
 import tempfile
 import time
 
 import pytest
+import uno
 
 # One sandbox per test process; the user's settings and history are never touched.
 ROOT = pathlib.Path(tempfile.mkdtemp(prefix="calcmcp-"))
 PIPE = f"calc_test_{os.getpid()}"
 os.environ.update(CALC_MCP_CONFIG=str(ROOT / "config.toml"), CALC_MCP_DATA=str(ROOT / "data"), CALC_MCP_PIPE=PIPE)
 (ROOT / "rt").mkdir(mode=0o700)
-os.environ["XDG_RUNTIME_DIR"] = str(ROOT / "rt")
+os.environ["XDG_RUNTIME_DIR"] = os.environ["CALC_MCP_RUN"] = str(ROOT / "rt")
 
 from calc_mcp import sheets  # noqa: E402
 from calc_mcp.bridge import Office  # noqa: E402
 from keys import Keys  # noqa: E402
 from sandbox import Sandbox  # noqa: E402
+
+if sys.platform == "win32":
+    from calc_mcp import system
+    sys.executable = system.python()[0]          # in the Python of LibreOffice it is a folder
+
+
+def pytest_addoption(parser):
+    parser.addoption("--keyboard", choices=("only", "none"), help="only the tests that type, or only the others")
+
+
+def pytest_collection_modifyitems(config, items):
+    if want := config.getoption("--keyboard"):
+        items[:] = [i for i in items if ("user" in i.fixturenames) == (want == "only")]
 
 
 @pytest.fixture(scope="session")
@@ -45,9 +60,16 @@ class User:
         c = doc.CurrentController
         c.select(c.ActiveSheet.getCellRangeByName(cell))
         c.Frame.ComponentWindow.setFocus()
+        if sys.platform == "win32":
+            self.come_forward(c)
         time.sleep(0.15)
         self.keys.type(text)
         time.sleep(0.25)
+
+    def come_forward(self, controller):
+        """On a shared desktop another window may have the keyboard."""
+        window = controller.Frame.ContainerWindow.getWindowHandle(uno.ByteSequence(b"\0" * 16), 1)      # SystemDependent.SYSTEM_WIN32
+        self.keys.bring_forward(window)
 
     def type(self, *parts):
         self.keys.type(*parts)
@@ -107,6 +129,8 @@ def no_real_password(monkeypatch):
 @pytest.fixture
 def config():
     def put(text: str):
+        if sys.platform == "win32":              # as users have to write paths there
+            text = text.replace("\\", "/")
         (ROOT / "config.toml").write_text(text, "utf-8")
     yield put
     (ROOT / "config.toml").unlink(missing_ok=True)

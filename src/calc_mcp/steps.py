@@ -9,6 +9,7 @@ import re
 
 import uno
 
+from . import system
 from .errors import CalcError
 from .formulas import outside_files
 from .history import track
@@ -77,11 +78,11 @@ class Machine:
         self.added = added
 
     def _text(self, v: str, name: str, external: bool = False) -> str:
-        if OUTSIDE.match(v) or INSIDE.search(v):
+        if OUTSIDE.match(v) or INSIDE.search(v) or system.foreign(v):
             raise _no(v)
         if v.startswith("=") or FORMULAISH.search(name):
             f = "=" + v.lstrip("=")
-            if reaches_outside(f):
+            if reaches_outside(f) or system.foreign(f):
                 raise CalcError("external_formula")
             if any(private_file(x, self.doc) for x in outside_files(f)):
                 raise CalcError("external_private")

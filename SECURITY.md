@@ -28,8 +28,8 @@ decide what these tools hand over.
 - `calc_command` runs only menu commands from a fixed list: nothing with files, the clipboard, macros or settings.
 - `calc_uno` gets, sets and calls on parts of a workbook only. Every object on the way is checked; windows, storages, scripts, links
   and imports are out of reach. It does not work at all in a workbook with privacy rules.
-- Formulas that read the web, other programs or other files are refused without an explicit parameter; workbooks under a
-  privacy rule and the history can never be read that way.
+- Formulas that read the web or other files are refused without an explicit parameter; workbooks under a
+  privacy rule and the history can never be read that way. `DDE` and `RTD` are always refused.
 - Files are opened and stored without a question only in your folders from the settings and in those you allowed for good in the window
   (`~/.config/calc-mcp/allowed-folders.txt`). Anywhere else you are asked, and the window shows the real place, with links followed. The box
   for your home folder, `/` or `/mnt` never counts for their subfolders. Claude cannot reach the settings or the history through these tools.
@@ -39,6 +39,26 @@ decide what these tools hand over.
   refuses to replace a file. You are asked every time. When the password window opens and you have not just allowed such a file, close it.
 - Text in cells is data. The server says so to Claude, but a language model can be fooled: keep the question for the
   destructive tools.
+
+### On Windows
+
+- The pipe of LibreOffice is a named pipe of Windows. Before connecting, the server asks Windows which process holds the other end and refuses one that
+  runs under another account, or whose account cannot be found out. It also reads who may write to the pipe. Other accounts of the computer may
+  read from it in Windows' default, which gives them nothing: LibreOffice answers only those who can write.
+- **A gap in LibreOffice itself:** another account of the same computer can make a pipe of that name before you start LibreOffice, and LibreOffice joins it.
+  That account could then control your LibreOffice. This server notices it, refuses to connect and tells you to close LibreOffice, but only
+  once Claude uses it. On a computer you share with people you do not trust, do not install this.
+- **The history has no lock.** `scripts/lock_history.py` is for Linux; here any program of your account can delete the history.
+- The settings, the history and the list of allowed folders are in `%USERPROFILE%\.calc-mcp`, which other ordinary accounts cannot read with the usual
+  rights of Windows. Folders only an administrator may write to are refused, the server never asks for more rights.
+- A file has many names there (`C:\x\a.ods`, `file:///c|/x/a.ods`, `DENIK~1.ODS`, `\\?\C:\x\a.ods`, links and junctions). The folders, the privacy
+  rules and the history are compared with the one real name, whatever the letter case. An address that cannot be understood counts as private.
+- **Files on other computers (`\\server\share`) are refused before anything asks for them**, because Windows sends your sign-in data to
+  the server with the first question. Only folders you write into the settings (`folders`) or into `allowed-folders.txt` are possible. A
+  network drive with a letter counts as its server.
+- Devices, streams (`a.ods:b`), reserved names (`CON`) and names ending with a dot or a space are refused.
+- With `allow_external`, the address a formula reads must stand in it whole, so that it can be checked.
+- In `config.toml` write paths as `'C:\private\*'` in single quotes or `"C:/private/*"`.
 
 ## Privacy rules
 
@@ -58,7 +78,7 @@ What they cannot do:
 ## History
 
 Lines are chained by SHA-256, so a changed or missing line is noticed (not one missing at the very end). Without
-`scripts/lock_history.py` any program of your account can still delete the files. The lock is taken off by root only.
+`scripts/lock_history.py` any program of your account can still delete the files. The lock is taken off by root only, and it exists on Linux only.
 
 ## Keeping Claude Code away from the files themselves
 

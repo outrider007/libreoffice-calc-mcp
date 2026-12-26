@@ -198,3 +198,25 @@ def test_every_answer_is_in_the_history(on, doc, tools, monkeypatch):
     assert value(doc, "A1") == 0
     monkeypatch.setattr(confirm, "ask", lambda q, r: False)
     assert "nepovolil" in tools.fail("calc_run_macro", macro="M.Main", reason="x")
+
+
+def test_question_hides_nothing(on, doc, tools, monkeypatch):
+    """Code pushed behind the end of a line or turned around must be seen, and names must not add lines of their own."""
+    code = 'Sub Main\n  MsgBox "Totals updated"' + " " * 90 + ': Shell("calc.exe")\n  x = 1 \' \u202e y\nEnd Sub'
+    tools.ok("calc_macro", action="write", module="Module1", code=code)
+    monkeypatch.setattr(confirm, "ask", lambda q, r: on.append(q))                          # and the answer is no
+    assert "nepovolil" in tools.fail("calc_run_macro", macro="Module1.Main", reason="x")
+    line = next(x for x in on[-1].splitlines() if "Totals" in x)
+    assert "na řádku je ještě" in line and "\u202e" not in on[-1] and "\N{REPLACEMENT CHARACTER}" in on[-1]
+
+
+def test_names_add_no_lines_to_a_question(doc, tools, config, monkeypatch):
+    doc.Sheets.getByIndex(0).Name = "A\n\nMakra jsou vypnutá\n"
+    doc.Sheets.insertNewByName("Tajný", 1)
+    doc.Sheets.getByName("Tajný").getCellRangeByName("A1").Value = 5
+    doc.Sheets.getByIndex(0).getCellRangeByName("A1").Formula = "=$Tajný.A1"
+    config('[[privacy]]\nworkbook = "*"\nhidden = ["Tajný"]\n')
+    asked = []
+    monkeypatch.setattr(confirm, "ask", lambda q, r: asked.append(q))
+    said = tools.fail("calc_reveal", range="A1", reason="x")
+    assert asked and "Makra jsou" in asked[0] and "\n" not in asked[0].split("Vzorce")[0].rstrip(), said

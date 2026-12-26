@@ -16,8 +16,7 @@ import pathlib
 import time
 import zlib
 
-from .. import config, lock, privacy
-from ..bridge import pipe_file
+from .. import config, lock, privacy, system
 from ..errors import CalcError
 from ..i18n import t
 
@@ -39,8 +38,7 @@ _rest: dict[str, float] = {}        # big workbooks are read less often
 
 def _key(link, doc) -> str:
     """The same open document, for as long as it stays open."""
-    pipe = os.stat(pipe_file(link.pipe))
-    return f"{pipe.st_ino}-{pipe.st_mtime_ns}-{doc.RuntimeUID}"
+    return f"{system.office_mark(link.pipe)}-{doc.RuntimeUID}"
 
 
 def lookup(link, doc) -> Journal | None:
@@ -50,7 +48,7 @@ def lookup(link, doc) -> Journal | None:
     by_key = next((e for e in reversed(entries) if e.get("key") == key), None)
     if by_key:
         old = by_key.get("path")
-        if path == old or path is None:
+        if system.same_path(path, old) or path is None:
             return Journal(by_key["ident"])
         if old is None:                    # an unnamed workbook was saved for the first time
             journal.add_to_index(ident=by_key["ident"], key=key, path=path, name=doc_name(doc))
@@ -61,7 +59,7 @@ def lookup(link, doc) -> Journal | None:
             _save_state(ident, state["cells"], state["marks"])
         return Journal(ident)
     if path:
-        by_path = next((e for e in reversed(entries) if e.get("path") == path), None)
+        by_path = next((e for e in reversed(entries) if system.same_path(e.get("path"), path)), None)
         if by_path:
             journal.add_to_index(ident=by_path["ident"], key=key, path=path, name=doc_name(doc))
             return Journal(by_path["ident"])
@@ -144,10 +142,10 @@ def _save_state(ident: str, cells: dict, marks: dict):
     data = zlib.compress(json.dumps({"cells": cells, "marks": marks}, ensure_ascii=False, separators=(",", ":")).encode(), 1)
     try:
         p.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        fd = system.open_over(tmp)
         with os.fdopen(fd, "wb") as f:
             f.write(data)
-        os.replace(tmp, p)
+        system.replace(tmp, p)
     except OSError as e:
         with contextlib.suppress(OSError):
             tmp.unlink()
@@ -186,7 +184,7 @@ def heal(link) -> None:
     """Finish what a killed process left behind: an open undo step would block the user's Ctrl+Z,
     a locked view would stop repainting. Call only while holding the write lock."""
     try:
-        key = _busy_file().read_text()
+        key = _busy_file().read_text("utf-8")
     except OSError:
         return
     for doc in open_docs(link):
@@ -299,7 +297,7 @@ def perform(link, doc, shield, tool: str, label: str, fn, area: Area | None = No
     _session.add(j.ident)
     busy = _busy_file()
     busy.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    busy.write_text(_key(link, doc))
+    busy.write_text(_key(link, doc), "utf-8")
     try:
         result = fn()
         busy.unlink(missing_ok=True)

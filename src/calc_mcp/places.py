@@ -13,7 +13,7 @@ import pathlib
 import subprocess
 import tempfile
 
-from . import config
+from . import config, system
 from .errors import CalcError
 from .i18n import t
 
@@ -32,23 +32,20 @@ def free(cfg: config.Config) -> list[pathlib.Path]:
     """The folders from the settings; without them the user's Documents folder."""
     if cfg.folders:
         return cfg.folder_paths()
-    try:
-        d = subprocess.run(["xdg-user-dir", "DOCUMENTS"], capture_output=True, text=True, timeout=5).stdout.strip()
-    except (OSError, subprocess.TimeoutExpired):
-        d = ""
-    p = pathlib.Path(d or "~/Documents").expanduser().resolve()
+    p = system.documents().resolve()
     return [p] if p != pathlib.Path.home().resolve() else []
 
 
-def find(path: str, kinds) -> pathlib.Path:
-    """The full path without links. Never the history or the settings, and only these kinds of files."""
+def find(path: str, kinds, mine: bool = False) -> pathlib.Path:
+    """The full path without links. Never the history or the settings, and only these kinds of files.
+    `mine`: the user has the file open, so on Windows it may be on another computer."""
     p = pathlib.Path(path).expanduser()
     if not p.is_absolute():
         if not (places := free(config.load())):
             raise CalcError("folder_full_path", path=shown(p))
         p = places[0] / p
-    p = p.resolve()                              # follows links, so a link cannot lead elsewhere unnoticed
-    if any(p.is_relative_to(d) for d in (config.data_dir().resolve(), config.path().parent.resolve())):
+    p = system.resolve(p, anywhere if mine else reachable)       # follows links, so a link cannot lead elsewhere unnoticed
+    if any(system.within(p, d) for d in (config.data_dir().resolve(), config.path().parent.resolve())):
         raise CalcError("folder_own", path=shown(p))
     if p.suffix.lower() not in kinds:
         raise CalcError("file_kind", path=shown(p.name), kinds=", ".join(sorted(kinds)))
@@ -69,8 +66,17 @@ def known(p: pathlib.Path) -> bool:
     return any(p.parent == d or (not alone(d) and p.is_relative_to(d)) for d in _remembered())
 
 
+def reachable(p: pathlib.Path) -> bool:
+    """For a path to another computer on Windows, before anything there is touched: has the user allowed the folder?"""
+    return any(p.is_relative_to(pathlib.Path(f).expanduser()) for f in config.load().folders) or known(p)
+
+
+def anywhere(p: pathlib.Path) -> bool:
+    return True
+
+
 def alone(folder: pathlib.Path) -> bool:
-    """Allowed for good without its subfolders: home, /, /mnt and such, where one click would open nearly everything."""
+    """Allowed for good without its subfolders: home, /, /mnt, C:\\Users and such, where one click would open nearly everything."""
     return len(folder.parts) <= 2 or pathlib.Path.home().resolve().is_relative_to(folder)
 
 
@@ -83,7 +89,7 @@ def _remembered() -> list[pathlib.Path]:
         lines = _list().read_text("utf-8", "surrogateescape").split("\n")
     except OSError:
         return []
-    return [pathlib.Path(x) for x in lines if x.startswith("/")]
+    return [p for x in lines if (p := system.listed_folder(x))]
 
 
 def remember(folder: pathlib.Path) -> bool:
@@ -113,16 +119,16 @@ def writable(p: pathlib.Path) -> bool:
     """May this account make the file? False: only the administrator. Raises when not even they could."""
     folder = p.parent
     if folder.is_dir():
-        if os.access(folder, os.W_OK | os.X_OK):
+        if system.folder_writable(folder):
             return True
-        if os.statvfs(folder).f_flag & os.ST_RDONLY:
+        if system.disk_read_only(folder):
             raise CalcError("folder_read_only", path=shown(folder))
-        if not os.access(PKEXEC, os.X_OK):
-            raise CalcError("root_missing", path=shown(folder))
+        if system.WINDOWS or not os.access(PKEXEC, os.X_OK):
+            raise CalcError("root_windows" if system.WINDOWS else "root_missing", path=shown(folder))
         return False
     while not folder.exists() and folder != folder.parent:
         folder = folder.parent
-    if not folder.is_dir() or not os.access(folder, os.W_OK | os.X_OK):
+    if not folder.is_dir() or not system.folder_writable(folder):
         raise CalcError("folder_missing", path=shown(p.parent))
     return True
 

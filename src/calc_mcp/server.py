@@ -177,9 +177,9 @@ def calc_reveal(
             doc, area, shield, forms = look(link)
             if not shield.touches(area):
                 return None, None, named(link, doc, {"range": sheets.area_name(doc, area), "real_values": cells.values(cells.raw(doc, area))})
-            question = t("reveal_question", where=sheets.area_name(doc, area), workbook=sheets.doc_name(doc))
+            question = t("reveal_question", where=places.shown(sheets.area_name(doc, area)), workbook=places.shown(sheets.doc_name(doc)))
             if forms:            # a harmless looking cell can hold =Account.B1
-                question += "\n" + t("reveal_formulas", what="; ".join(dict.fromkeys(forms))[:300])
+                question += "\n" + t("reveal_formulas", what=places.shown("; ".join(dict.fromkeys(forms)))[:300])
             return (sheets.area_name(doc, area), forms), (doc.RuntimeUID, doc.Sheets.getByIndex(area.sheet).Name), question
     asked, place, answer = run(prepare)
     if asked is None:
@@ -752,6 +752,12 @@ def _macros_ask() -> bool:
         return True
 
 
+def _line(code: str) -> str:
+    """A line of a macro for the question. Nothing may hide behind its end or behind characters that nobody sees."""
+    code = places.shown(code.expandtabs(4))
+    return code if len(code) <= 100 else f"{code[:100]}… ⚠ {t('macro_line', count=len(code) - 100)}"
+
+
 @mcp.tool(annotations=ToolAnnotations(title="Run a macro", read_only_hint=False, destructive_hint=True, open_world_hint=True),
           structured_output=False, meta={"anthropic/requiresUserInteraction": True} if _macros_ask() else None)
 def calc_run_macro(
@@ -772,7 +778,7 @@ def calc_run_macro(
     question = None
     if checked(_macros_ask) and not confirm.by_client("calc_run_macro"):
         lines = code[full].strip().splitlines()
-        question = t("macro_question", macro=macro, workbook=title) + "\n\n" + "\n".join(x[:100] for x in lines[:15]) + \
+        question = t("macro_question", macro=places.shown(macro), workbook=places.shown(title)) + "\n\n" + "\n".join(map(_line, lines[:15])) + \
             ("\n… " + t("macro_more", count=len(lines) - 15) if len(lines) > 15 else "")
     if not answered("calc_run_macro", uid, f"{t('asked_macro')} {macro}", reason, question):
         raise ToolError(t("macro_denied"))

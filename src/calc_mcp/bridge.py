@@ -1,8 +1,8 @@
 """Connection to the running LibreOffice.
 
-Security: only the local pipe is used, never a network port. The pipe is a socket file
-that belongs to the user; before connecting we check that it really is theirs, so another
-account on the same computer can neither reach the office nor pretend to be it.
+Security: only the local pipe is used, never a network port. Before connecting we check that
+the pipe really belongs to the user (system.check_pipe), so another account on the same computer
+can neither reach the office nor pretend to be it.
 
 UNO calls block, so they all run in one worker thread. When a call does not return in time,
 another thread takes over on the same connection, and the late job is interrupted the moment
@@ -13,11 +13,10 @@ from __future__ import annotations
 import ctypes
 import logging
 import os
-import pathlib
 import queue
-import stat
 import sys
 import threading
+import time
 
 import uno
 import unohelper
@@ -25,7 +24,7 @@ from com.sun.star.awt import XCallback
 from com.sun.star.beans import PropertyValue
 from com.sun.star.lang import XEventListener
 
-from . import config, i18n
+from . import config, i18n, system
 from .errors import CalcError
 
 log = logging.getLogger("calc_mcp")
@@ -38,14 +37,6 @@ def pv(name, value):
     return p
 
 
-def pipe_file(name: str) -> pathlib.Path:
-    for d in ("/tmp", "/var/tmp"):
-        p = pathlib.Path(d) / f"OSL_PIPE_{os.getuid()}_{name}"
-        if os.path.lexists(p):
-            return p
-    raise CalcError("not_listening")
-
-
 def pipe_name(cfg) -> str:
     return os.environ.get("CALC_MCP_PIPE") or cfg.pipe
 
@@ -53,24 +44,7 @@ def pipe_name(cfg) -> str:
 def check_pipe(name: str) -> None:
     if not name.replace("_", "").replace("-", "").isalnum():
         raise CalcError("pipe_unsafe", path=name)
-    p = pipe_file(name)
-    st = os.lstat(p)
-    if st.st_uid != os.getuid() or not stat.S_ISSOCK(st.st_mode) or st.st_mode & 0o022:
-        raise CalcError("pipe_unsafe", path=str(p))
-
-
-def office_environment(name: str) -> dict:
-    """What the LibreOffice that listens on the pipe was started with, or nothing when it cannot be read."""
-    path = str(pipe_file(name))
-    nodes = {f"socket:[{x[6]}]" for line in pathlib.Path("/proc/net/unix").read_text(errors="replace").splitlines()
-             if len(x := line.split(None, 7)) == 8 and x[7] == path}
-    for p in pathlib.Path("/proc").glob("[0-9]*"):
-        try:
-            if p.stat().st_uid == os.getuid() and any(os.readlink(f) in nodes for f in (p / "fd").iterdir()):
-                return dict(x.split("=", 1) for x in os.fsdecode((p / "environ").read_bytes()).split("\0") if "=" in x)
-        except OSError:
-            continue                             # ended meanwhile, or not ours to read
-    return {}
+    system.check_pipe(name)
 
 
 class Link:
@@ -79,12 +53,13 @@ class Link:
     def __init__(self, pipe: str):
         self.pipe = pipe
         self.step: str | None = None          # the undo step our last change left, see write.take_back
-        check_pipe(pipe)
         local = uno.getComponentContext()
         sm = local.ServiceManager
         connector = sm.createInstanceWithContext("com.sun.star.connection.Connector", local)
         factory = sm.createInstanceWithContext("com.sun.star.bridge.BridgeFactory", local)
-        for left in (2, 1, 0):
+        end = time.monotonic() + 3
+        while True:
+            check_pipe(pipe)                 # every time: the office may have ended meanwhile and left the name free
             try:
                 connection = connector.connect(f"pipe,name={pipe}")
             except Exception as e:
@@ -95,9 +70,11 @@ class Link:
                 break
             except Exception:
                 # A connection that shares its objects with another one of this process can end during its
-                # first call. When the office itself has gone, the next connect says so.
-                if not left:
+                # first call, on a busy Windows several times in a row. When the office itself has gone, the next connect says so.
+                if time.monotonic() > end:
                     raise
+                log.warning("the connection ended during its first call, trying again")
+                time.sleep(0.1)
         if self.ctx is None:
             raise CalcError("not_running")
         self.gone = threading.Event()
@@ -113,6 +90,13 @@ class Link:
             self.gone.clear()
         except Exception:
             raise CalcError("office_closed") from None
+
+    def answers(self) -> bool:
+        """A step can fail with any error when the office ends during it, on Windows for example with "cannot get value"."""
+        try:
+            return self.ctx.getServiceManager() is not None
+        except Exception:
+            return False
 
     def main(self, fn):
         """Run fn in LibreOffice's main thread and return its result.
@@ -326,6 +310,7 @@ class Office:
             job = jobs.get()
             if job is None:
                 return
+            link = None
             try:
                 link = self._connect(jobs)
                 job.result = job.run(link)
@@ -336,7 +321,7 @@ class Office:
                 job.error = e
             except BaseException as e:
                 name = type(e).__name__
-                if "DisposedException" in name or "bridge" in str(e).lower():
+                if "DisposedException" in name or "bridge" in str(e).lower() or link and not link.answers():
                     log.warning("connection lost", exc_info=True)
                     job.error = CalcError("office_closed")
                 else:

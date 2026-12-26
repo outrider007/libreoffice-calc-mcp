@@ -3,8 +3,10 @@
 In the user's office a mistake in the code opens a window that only the user can close. Here nothing is shown.
 The code itself never runs, only an added function that returns 1. Runs as a program of its own
 (stdin: {module: code}, stdout: {module: [[procedure that does not compile, its missing end or ""]]}) and imports nothing from calc_mcp."""
+import ctypes
 import json
 import os
+import pathlib
 import re
 import shutil
 import signal
@@ -60,7 +62,32 @@ def check(doc, modules: dict) -> dict:
     return bad
 
 
+def _start(root: str, pipe: str):
+    """(the running office, a function that ends it with everything it has started)"""
+    args = [f"-env:UserInstallation={pathlib.Path(root, 'profile').as_uri()}", "--headless", "--norestore", "--nologo", "--nodefault",
+            f"--accept=pipe,name={pipe};urp;"]
+    quiet = {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
+    if sys.platform == "win32":
+        office = subprocess.Popen([os.path.join(os.environ["UNO_PATH"], "soffice.exe"), *args], **quiet)
+
+        def end():                                 # by its full path: Windows would look into the current folder first
+            folder = ctypes.create_unicode_buffer(260)
+            ctypes.windll.kernel32.GetSystemDirectoryW(folder, 260)
+            subprocess.run([os.path.join(folder.value, "taskkill.exe"), "/T", "/F", "/PID", str(office.pid)], creationflags=subprocess.CREATE_NO_WINDOW, **quiet)
+    else:
+        office = subprocess.Popen([shutil.which("soffice") or "/usr/lib/libreoffice/program/soffice", *args], start_new_session=True, **quiet)
+
+        def end():
+            try:
+                os.killpg(office.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+    return office, end
+
+
 def main():
+    if sys.platform == "win32":
+        sys.path.insert(0, os.environ["UNO_PATH"])       # set by python.exe of LibreOffice; -I leaves it out
     import uno
     from com.sun.star.beans import PropertyValue
 
@@ -70,29 +97,23 @@ def main():
         return p
     modules = json.load(sys.stdin)
     root, pipe = tempfile.mkdtemp(prefix="calc-mcp-check-"), f"calc_mcp_check_{os.getpid()}"
-    office = subprocess.Popen(
-        [shutil.which("soffice") or "/usr/lib/libreoffice/program/soffice", f"-env:UserInstallation=file://{root}/profile", "--headless",
-         "--norestore", "--nologo", "--nodefault", f"--accept=pipe,name={pipe};urp;"], start_new_session=True,
-        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    office, end = _start(root, pipe)
 
     def clean():
-        try:
-            os.killpg(office.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
+        end()
         office.wait()
         shutil.rmtree(root, ignore_errors=True)
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))
     try:
         local = uno.getComponentContext()
         resolver = local.ServiceManager.createInstanceWithContext("com.sun.star.bridge.UnoUrlResolver", local)
-        end = time.monotonic() + 20
+        limit = time.monotonic() + 20
         while True:
             try:
                 ctx = resolver.resolve(f"uno:pipe,name={pipe};urp;StarOffice.ComponentContext")
                 break
             except Exception:
-                if time.monotonic() > end:
+                if time.monotonic() > limit:
                     raise
                 time.sleep(0.1)
         desktop = ctx.ServiceManager.createInstanceWithContext("com.sun.star.frame.Desktop", ctx)

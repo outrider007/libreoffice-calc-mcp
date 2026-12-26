@@ -10,7 +10,7 @@ import tempfile
 
 import uno
 
-from . import config, places, privacy
+from . import config, places, privacy, system
 from .bridge import pv
 from .errors import CalcError
 from .history import track, versions
@@ -61,7 +61,7 @@ def open_file(link, path, granted: pathlib.Path | None = None) -> dict:
         with p.open("rb") as f:
             sep = _separator(f.read(65536))
         args += [pv("FilterName", EXPORT[".csv"]), pv("FilterOptions", f"{ord(sep)},34,76,1")]
-    locked = not os.access(p.parent, os.W_OK)    # no lock file there: the office would stop and ask about it
+    locked = not system.folder_writable(p.parent)    # no lock file there: the office would stop and ask about it
     if locked:
         args.append(pv("ReadOnly", True))
     d = load(link, p.as_uri(), *args)
@@ -127,7 +127,7 @@ def save(link, doc) -> dict:
     """Over the original file. The user has it open, so its folder is not a question."""
     if not doc.URL:
         raise CalcError("never_saved")
-    p = places.find(doc_path(doc) or "", set(SAVE) | {".csv", ".tsv", ".xls", ".fods"})
+    p = places.find(doc_path(doc) or "", set(SAVE) | {".csv", ".tsv", ".xls", ".fods"}, mine=True)
     if doc.isReadonly():
         raise CalcError("read_only", path=str(p))
     if is_editing(doc):

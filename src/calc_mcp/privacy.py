@@ -16,10 +16,9 @@ import dataclasses
 import fnmatch
 import os
 import re
-import urllib.parse
 import unicodedata
 
-from . import cells, config, formulas
+from . import cells, config, formulas, places, system
 from .errors import CalcError
 from .i18n import t
 from .sheets import (MAX_COL, MAX_ROW, Area, area_name, doc_name, doc_path, from_range_address, get_range,
@@ -37,24 +36,22 @@ def _fold(s: str) -> str:
 
 
 def rule_matches(rule: config.PrivacyRule, *names: str | None) -> bool:
-    pattern = _fold(os.path.expanduser(rule.workbook))
-    forms = [n for n in names if n] + [os.path.realpath(n) for n in names if n and n.startswith("/")]
-    return any(_fold(n) == pattern or fnmatch.fnmatchcase(_fold(n), pattern) for n in forms)
+    patterns = [_fold(p) for p in system.patterns(rule.workbook)]
+    forms = [_fold(f) for n in names if n for f in system.forms(n)]
+    for n in filter(None, names):
+        if (more := system.under(n, rule.workbook)) is None:            # doubt means private
+            return True
+        forms += map(_fold, more)
+    return any(f == p or fnmatch.fnmatchcase(f, p) for f in forms for p in patterns)
 
 
-def private_file(url: str, doc=None) -> bool:
+def private_file(url: str, doc=None, mine: bool = False) -> bool:
     """Is another document, named in a formula, one that Claude must not read? A rule covers it, or it
-    is our own history (full of real values)."""
-    parts = urllib.parse.urlsplit(url)
-    if parts.scheme not in ("", "file"):
-        return False
-    path = urllib.parse.unquote(parts.path or url)
-    if not path.startswith("/"):
-        path = os.path.join(os.path.dirname((doc and doc_path(doc)) or "") or "/", path)
-    path = os.path.realpath(path)
+    is our own history (full of real values). On Windows a file on another computer raises, unless the folder is allowed
+    or the workbook has had the link before (`mine`)."""
+    files = system.named_files(url, os.path.dirname((doc and doc_path(doc)) or ""), places.anywhere if mine else places.reachable)
     own = [os.path.realpath(config.data_dir()), os.path.realpath(config.path().parent)]
-    return any(path == d or path.startswith(d + "/") for d in own) or \
-        protected_name(config.load(), os.path.basename(path), path)
+    return files is None or any(any(system.within(f, d) for d in own) or protected_name(config.load(), os.path.basename(f), f) for f in files)
 
 
 def protected_name(cfg: config.Config, name: str, path: str | None = None) -> bool:

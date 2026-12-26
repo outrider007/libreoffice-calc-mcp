@@ -9,12 +9,11 @@ import json
 import logging
 import re
 import subprocess
-import sys
 import threading
 
 import uno
 
-from . import config, privacy, syntax
+from . import config, privacy, syntax, system
 from .errors import CalcError
 from .i18n import t
 from .sheets import doc_name, doc_path, front, open_docs
@@ -134,7 +133,7 @@ def compile_check(modules: dict) -> None:
             todo[name] = code
     if todo:
         try:
-            p = subprocess.run([sys.executable, "-I", syntax.__file__], input=json.dumps(todo).encode(), capture_output=True, timeout=30)
+            p = system.run([*system.python(), syntax.__file__], json.dumps(todo).encode(), 30)
             bad = json.loads(p.stdout)
         except (subprocess.TimeoutExpired, OSError) as e:
             log.error("syntax check: %s", type(e).__name__)

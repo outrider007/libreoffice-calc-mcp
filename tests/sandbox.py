@@ -3,6 +3,9 @@
 It never touches the user's profile, their pipe (claude_calc) or their desktop.
 
     python tests/sandbox.py PIPE DIR     # runs until killed
+
+On Windows there is no virtual screen: the office opens on the real desktop and tests/keys.py types there. That is only
+for a test machine, so it wants CALC_MCP_TEST_DESKTOP=1, which tests/windows_run.py sets.
 """
 from __future__ import annotations
 
@@ -19,10 +22,27 @@ XCU = """<?xml version="1.0" encoding="UTF-8"?>
 <oor:items xmlns:oor="http://openoffice.org/2001/registry" xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
 <item oor:path="/org.openoffice.Setup/Office"><prop oor:name="ooSetupConnectionURL" oor:op="fuse"><value>pipe,name={pipe};urp;</value></prop></item>
 <item oor:path="/org.openoffice.Setup/L10N"><prop oor:name="ooLocale" oor:op="fuse"><value>{ui}</value></prop><prop oor:name="ooSetupSystemLocale" oor:op="fuse"><value>cs-CZ</value></prop></item>
+<item oor:path="/org.openoffice.Office.Linguistic/General"><prop oor:name="UILocale" oor:op="fuse"><value>{ui}</value></prop></item>
 <item oor:path="/org.openoffice.Office.Common/Misc"><prop oor:name="FirstRun" oor:op="fuse"><value>false</value></prop><prop oor:name="ShowTipOfTheDay" oor:op="fuse"><value>false</value></prop></item>
 <item oor:path="/org.openoffice.Setup/Product"><prop oor:name="ooSetupLastVersion" oor:op="fuse"><value>99.9</value></prop><prop oor:name="LastTimeDonateShown" oor:op="fuse"><value>4102444800</value></prop><prop oor:name="LastTimeGetInvolvedShown" oor:op="fuse"><value>4102444800</value></prop></item>
 </oor:items>
 """
+
+
+def child_env(**more) -> dict:
+    """For another Python started by a test: it finds the server and, on Windows, the packages."""
+    paths = ["src"]
+    if sys.platform == "win32":
+        for d in os.environ["CALC_MCP_TEST_PACKAGES"].split(";"):
+            paths += [d, d + r"\win32", d + r"\win32\lib"]                       # what pywin32.pth would add
+    return dict(os.environ, PYTHONPATH=os.pathsep.join(paths), PYTHONIOENCODING="utf-8", **more)
+
+
+def end_tree(proc: subprocess.Popen):
+    """At once, without a chance to clean up. On Windows python.exe and soffice.exe only start the real program, which would live on."""
+    if sys.platform != "win32":
+        return proc.kill()
+    subprocess.run([os.path.join(os.environ["SystemRoot"], "System32", "taskkill.exe"), "/T", "/F", "/PID", str(proc.pid)], capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW)
 
 
 class Sandbox:
@@ -37,7 +57,9 @@ class Sandbox:
         user = self.root / "profile" / "user"
         if not user.exists():
             user.mkdir(parents=True)
-            (user / "registrymodifications.xcu").write_text(XCU.format(pipe=self.pipe, ui=self.ui))
+            (user / "registrymodifications.xcu").write_text(XCU.format(pipe=self.pipe, ui=self.ui), "utf-8")
+        if sys.platform == "win32":
+            return self._start_on_desktop(files)
         run = self.root / "run"
         run.mkdir(exist_ok=True)
         run.chmod(0o700)
@@ -67,6 +89,13 @@ class Sandbox:
             env=kwin_env, stdout=log, stderr=log, stdin=subprocess.DEVNULL, start_new_session=True)
         return self
 
+    def _start_on_desktop(self, files) -> "Sandbox":
+        assert os.environ.get("CALC_MCP_TEST_DESKTOP") == "1", "the tests would type into this desktop"
+        import uno
+        self.proc = subprocess.Popen([str(pathlib.Path(uno.__file__).with_name("soffice.exe")),
+                                      f"-env:UserInstallation={(self.root / 'profile').as_uri()}", "--norestore", "--nologo", "--calc", *files])
+        return self
+
     def wait(self, timeout: float = 40):
         """Return (ctx, desktop) once the office answers."""
         import uno
@@ -82,8 +111,18 @@ class Sandbox:
                     raise
                 time.sleep(0.2)
 
+    def kill_office(self):
+        """Only the office, as in a crash."""
+        if sys.platform == "win32":
+            return end_tree(self.proc)
+        for pid in subprocess.run(["pgrep", "-f", f"soffice.bin.*{self.root}/profile"], capture_output=True, text=True).stdout.split():
+            os.kill(int(pid), signal.SIGKILL)
+
     def stop(self, remove: bool = True):
-        if self.proc and self.proc.poll() is None:
+        if self.proc and sys.platform == "win32":
+            end_tree(self.proc)
+            time.sleep(0.5)                      # its files stay locked for a moment
+        elif self.proc and self.proc.poll() is None:
             os.killpg(self.proc.pid, signal.SIGTERM)
             try:
                 self.proc.wait(8)

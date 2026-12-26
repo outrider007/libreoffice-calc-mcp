@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import contextlib
 import datetime
-import fcntl
 import hashlib
 import json
 import os
@@ -10,7 +9,7 @@ import pathlib
 import re
 import secrets
 
-from .. import config
+from .. import config, system
 from ..errors import CalcError
 
 DIR_MODE = 0o700
@@ -54,9 +53,9 @@ def _last_line(p: pathlib.Path) -> tuple[bytes, bool]:
 def append_line(p: pathlib.Path, entry: dict, previous: str = "") -> dict:
     """Add one line, chained to the one before, and make sure it is on the disk."""
     try:
-        fd = os.open(p, os.O_RDWR | os.O_CREAT | os.O_APPEND | os.O_CLOEXEC | os.O_NOFOLLOW, 0o600)
+        fd = system.open_append(p)
         try:
-            fcntl.flock(fd, fcntl.LOCK_EX)
+            system.lock(fd, wait=True)
             last, ended = _last_line(p)
             entry = {**entry, "prev": _hash(last) if last else previous}
             line = json.dumps(entry, ensure_ascii=False, separators=(",", ":"), default=str).encode() + b"\n"
@@ -78,9 +77,7 @@ def make_dir(p: pathlib.Path):
             if not d.exists():
                 d.mkdir(mode=DIR_MODE, parents=d == config.data_dir())
                 with contextlib.suppress(OSError):
-                    fd = os.open(d.parent, os.O_RDONLY)
-                    os.fsync(fd)
-                    os.close(fd)
+                    system.sync_dir(d.parent)
         # .no-ai: a mark for other programs that show files to an AI (backups, versions, search)
         for name in ("README.txt", ".no-ai"):
             with contextlib.suppress(OSError), open(root() / name, "x", encoding="utf-8") as f:

@@ -4,7 +4,7 @@ Read this before you install it, back it up, or look for old data. It applies to
 
 ## IMPORTANT: the history is read only through `calc_history`
 
-`~/.local/share/calc-mcp/history/` holds **the real values of everything**, including the cells the user hides from you.
+`~/.local/share/calc-mcp/history/` (on Windows `%USERPROFILE%\.calc-mcp\history\`) holds **the real values of everything**, including the cells the user hides from you.
 The tools `calc_history` and `calc_restore` apply the user's privacy rules; the files do not.
 
 - **Never open, search, copy, summarize or send those files**, not with a shell, a file tool, or another MCP server.
@@ -19,12 +19,14 @@ The tools `calc_history` and `calc_restore` apply the user's privacy rules; the 
 
 ## Installing
 
-1. Linux only. `/usr/bin/python3 -c "import uno"` must work with the system Python; LibreOffice from Flatpak or Snap does not work.
-2. `/usr/bin/python3 scripts/install.py`; it says what is missing. Claude Desktop must be closed for its part.
+1. Linux: `/usr/bin/python3 -c "import uno"` must work with the system Python; LibreOffice from Flatpak or Snap does not work.
+   Windows: only the Python inside LibreOffice works, `C:\Program Files\LibreOffice\program\python.exe`.
+2. Run `scripts/install.py` with that Python; it says what is missing. Claude Desktop must be closed for its part, on Windows LibreOffice as well.
 3. Leave the settings as they are. **Do not turn on `macros` or `macros_without_asking`, do not add folders (also not to
    `allowed-folders.txt`, only the user's click does that), and do not weaken a
    privacy rule** unless the user asks for exactly that. A macro can do whatever their account can.
-4. Do not run `scripts/lock_history.py` yourself. It needs root; show the command and explain it.
+4. Do not run `scripts/lock_history.py` yourself. It needs root; show the command and explain it. It does not exist for Windows: tell the user
+   that nothing protects the history from being deleted there.
 
 ## Using it
 
