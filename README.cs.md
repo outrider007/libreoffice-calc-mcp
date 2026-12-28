@@ -1,5 +1,7 @@
 # LibreOffice Calc MCP
 
+[![M8ven Score](https://m8ven.ai/badge/mcp/outrider007-libreoffice-calc-mcp-9n6s77?v=ccb748390ae7187a76aa2389d9561ea8)](https://m8ven.ai/mcp/outrider007-libreoffice-calc-mcp-9n6s77?s=readme)
+
 MCP server pro **Linux a Windows**: Claude pracuje přímo v okně LibreOffice Calc, **které máš právě otevřené** (`.ods`, `.xlsx`). Každou změnu vidíš hned,
 můžeš u toho psát a Ctrl+Z vrátí celý Claudův krok. [English](README.md)
 

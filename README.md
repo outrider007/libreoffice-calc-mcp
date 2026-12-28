@@ -1,5 +1,7 @@
 # LibreOffice Calc MCP
 
+[![M8ven Score](https://m8ven.ai/badge/mcp/outrider007-libreoffice-calc-mcp-9n6s77?v=ccb748390ae7187a76aa2389d9561ea8)](https://m8ven.ai/mcp/outrider007-libreoffice-calc-mcp-9n6s77?s=readme)
+
 An MCP server for **Linux and Windows** that lets Claude work in the LibreOffice Calc window **you have open right now** (`.ods`, `.xlsx`). You see every
 change at once, can type at the same time, and Ctrl+Z takes back a whole step of Claude's. [Česky](README.cs.md)
 
