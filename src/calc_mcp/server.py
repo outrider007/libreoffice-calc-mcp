@@ -42,8 +42,14 @@ tool: they hold the values the user hides from you."""
 
 mcp = MCPServer("libreoffice-calc", title="LibreOffice Calc", instructions=INSTRUCTIONS, version=__version__, log_level="WARNING")
 
-READ = ToolAnnotations(read_only_hint=True, destructive_hint=False, open_world_hint=False)
-CHANGE = ToolAnnotations(read_only_hint=False, destructive_hint=False, open_world_hint=False)
+# All four hints, always, and written out: directories read them from the source. No change is idempotent: even the same one
+# again is another undo step and another line in the history. Open world: a formula that reads the web, or a macro.
+READ = ToolAnnotations(read_only_hint=True, destructive_hint=False, idempotent_hint=True, open_world_hint=False)
+WATCH = ToolAnnotations(read_only_hint=True, destructive_hint=False, idempotent_hint=False, open_world_hint=False)       # every call moves the point it compares with
+CHANGE = ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent_hint=False, open_world_hint=False)
+WRITE = ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent_hint=False, open_world_hint=True)
+RESTORE = ToolAnnotations(read_only_hint=False, destructive_hint=True, idempotent_hint=False, open_world_hint=True)
+DANGER = ToolAnnotations(read_only_hint=False, destructive_hint=True, idempotent_hint=False, open_world_hint=False)
 
 Workbook = Annotated[str | None, Field(description="File name or path. When several workbooks are open: reading takes the one in front, changes need the name.")]
 Where = Annotated[str, Field(description="Sheet1!A1:C10, a table or named range, Table1[Heading], a sheet name, or 'selection'.")]
@@ -156,7 +162,7 @@ def calc_goal_seek(
     return out(run(job, 40))
 
 
-@mcp.tool(annotations=ToolAnnotations(title="Show private values", read_only_hint=False, destructive_hint=True, open_world_hint=False),
+@mcp.tool(annotations=ToolAnnotations(title="Show private values", read_only_hint=False, destructive_hint=True, idempotent_hint=False, open_world_hint=False),
           structured_output=False, meta={"anthropic/requiresUserInteraction": True})
 def calc_reveal(
     range: Where,
@@ -197,7 +203,7 @@ def calc_reveal(
     return out(run(reveal))
 
 
-@mcp.tool(annotations=CHANGE, structured_output=False)
+@mcp.tool(annotations=WRITE, structured_output=False)
 def calc_write(
     range: Where,
     values: Annotated[list[Any], Field(description="Rows of cells: [[\"Total\", \"=SUM(B2:B9)\"]]. null leaves a cell as it is, \"\" empties it.")] = [],
@@ -274,7 +280,7 @@ def calc_history(
     return out(run(job, 40))
 
 
-@mcp.tool(annotations=ToolAnnotations(read_only_hint=False, destructive_hint=True, open_world_hint=False), structured_output=False)
+@mcp.tool(annotations=RESTORE, structured_output=False)
 def calc_restore(
     range: Annotated[str, Field(description="What to restore: a cell, range or sheet. Empty: everything the change touched, or with open_copy nothing.")] = "",
     change_id: Annotated[str, Field(description="Take back this change from calc_history (put the contents before it).")] = "",
@@ -336,8 +342,6 @@ control: type (checkbox, listbox, spin), at, text, cell (linked cell), source (l
 UNO_STEPS = """Each step has one of get, set (+ value), call (+ args), inspect (lists members); "on": "$doc", "$sheet", "$range" or a name \
 saved by "as". Example: [{"on":"$sheet","get":"Charts","as":"c"},{"on":"$c","call":"getByIndex","args":[0],"as":"x"},{"on":"$x","get":"Name"}]. \
 Ctrl+Z does not take back shapes added here nor new styles; for shapes prefer calc_object. Values: plain, "$name", {"enum":[type,name]}, {"struct":type,"values":{}}, {"any":[type,value]}, {"text":"$..."}."""
-
-DANGER = ToolAnnotations(read_only_hint=False, destructive_hint=True, open_world_hint=False)
 
 
 def change(link, doc, shield, tool: str, title: str, fn, area=None, params=None, **how):
@@ -480,7 +484,7 @@ def calc_destructive(
     return out(run(job, 60))
 
 
-@mcp.tool(annotations=ToolAnnotations(read_only_hint=True, destructive_hint=False, open_world_hint=False), structured_output=False)
+@mcp.tool(annotations=READ, structured_output=False)
 def calc_show(range: Where, workbook: Workbook = None) -> str:
     """Scroll the user's window to a range and select it. Only when the user asks to be shown something."""
     def job(link):
@@ -502,7 +506,7 @@ def calc_show(range: Where, workbook: Workbook = None) -> str:
     return out(run(job))
 
 
-@mcp.tool(annotations=ToolAnnotations(read_only_hint=False, destructive_hint=False, open_world_hint=False), structured_output=False)
+@mcp.tool(annotations=CHANGE, structured_output=False)
 def calc_file(
     action: Literal["new", "open", "save_as", "save_copy", "export"],
     path: Annotated[str, Field(description="Full path of any folder the user names, or just a file name for their Documents. save_as, save_copy: .ods or .xlsx; export: .pdf or .csv. Existing files are never overwritten.")] = "",
@@ -758,7 +762,7 @@ def _line(code: str) -> str:
     return code if len(code) <= 100 else f"{code[:100]}… ⚠ {t('macro_line', count=len(code) - 100)}"
 
 
-@mcp.tool(annotations=ToolAnnotations(title="Run a macro", read_only_hint=False, destructive_hint=True, open_world_hint=True),
+@mcp.tool(annotations=ToolAnnotations(title="Run a macro", read_only_hint=False, destructive_hint=True, idempotent_hint=False, open_world_hint=True),
           structured_output=False, meta={"anthropic/requiresUserInteraction": True} if _macros_ask() else None)
 def calc_run_macro(
     macro: Annotated[str, Field(description="Module1.Main, Library.Module1.Main, or file.py$function. Without arguments.")],
@@ -799,7 +803,7 @@ def calc_run_macro(
     return out(run(go, 60))
 
 
-@mcp.tool(annotations=READ, structured_output=False)
+@mcp.tool(annotations=WATCH, structured_output=False)
 def calc_changes(workbook: Workbook = None) -> str:
     """Which cells differ since the last time you called this, whoever changed them. The first call only starts watching. For older changes use calc_history."""
     def job(link):

@@ -158,6 +158,23 @@ def test_real_stdio_server(doc, box):
     assert "calc_status" in names and json.loads(r.content[0].text)["after"] == [["ahoj"]]
 
 
+def test_every_tool_says_how_it_behaves():
+    """All four hints are there, as true or false, and as they reach a client. Only what is safe to repeat says so."""
+    import anyio
+    from calc_mcp import server
+    hints = {x.name: x.model_dump(by_alias=True)["annotations"] for x in anyio.run(server.mcp.list_tools)}
+    kinds = ("readOnlyHint", "destructiveHint", "idempotentHint", "openWorldHint")
+    assert not [(n, k) for n, a in hints.items() for k in kinds if type(a[k]) is not bool]
+
+    def those(kind):
+        return {n for n, a in hints.items() if a[kind]}
+    reading = {"calc_status", "calc_read", "calc_find", "calc_goal_seek", "calc_snapshot", "calc_history", "calc_show", "calc_changes"}
+    assert those("readOnlyHint") == reading
+    assert those("idempotentHint") == reading - {"calc_changes"}          # the second call no longer shows what the first one did
+    assert those("destructiveHint") == {"calc_reveal", "calc_restore", "calc_destructive", "calc_macro", "calc_run_macro"}
+    assert those("openWorldHint") == {"calc_write", "calc_restore", "calc_run_macro"}         # formulas that read the web, macros
+
+
 def test_servers_share_the_lock(monkeypatch, tmp_path):
     """The name of the folder must stay: an older server that is still running locks there too."""
     from calc_mcp import lock
